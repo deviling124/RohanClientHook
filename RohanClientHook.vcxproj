@@ -35,6 +35,7 @@
 <ClCompile Include="src\PriceInput.cpp" />
 <ClCompile Include="src\ClientGuard\Engine.cpp" />
 <ClCompile Include="src\ClientGuard\ClientGuard.cpp" />
+<ClCompile Include="src\ClientGuard\DeviceId.cpp" />
 <ClCompile Include="shared\NovaChannel.cpp" />
 <ClCompile Include="shared\NovaChannelCng.cpp" />
 <ClCompile Include="src\CustomEvents\EventNotice.cpp" /><ClCompile Include="src\CustomEvents\MonsterName.cpp" />
@@ -61,7 +62,7 @@
 <ItemGroup><ClInclude Include="src\Auth\AutotradeLogin.h" /></ItemGroup>
 <ItemGroup><ClInclude Include="src\KioskSearch.h" /><ClInclude Include="shared\KioskSearchProtocol.h" /></ItemGroup>
 <ItemGroup><ClInclude Include="src\PriceInput.h" /></ItemGroup>
-<ItemGroup><ClInclude Include="src\ClientGuard\Engine.h" /><ClInclude Include="src\ClientGuard\ClientGuard.h" /><ClInclude Include="src\ClientGuard\PinnedKeys.h" /><ClInclude Include="shared\NovaChannel.h" /></ItemGroup>
+<ItemGroup><ClInclude Include="src\ClientGuard\Engine.h" /><ClInclude Include="src\ClientGuard\ClientGuard.h" /><ClInclude Include="src\ClientGuard\PinnedKeys.h" /><ClInclude Include="src\ClientGuard\DeviceId.h" /><ClInclude Include="shared\DeviceIdProtocol.h" /><ClInclude Include="shared\NovaChannel.h" /></ItemGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
 
