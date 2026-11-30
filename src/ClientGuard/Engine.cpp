@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "../../shared/DeviceIdProtocol.h"
 #include <cstdio>
 #include <cstring>
 
@@ -44,6 +45,7 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
                                   Bytes& replacement) {
     if (config_.mode == Mode::Disabled) return Inbound::Pass;
     std::vector<Pending> sends;
+    bool sendDevice = false;
     Inbound result = Inbound::Pass;
     {
         std::lock_guard<std::mutex> guard(lock_);
@@ -55,7 +57,8 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
                 const Bytes attestation = config_.attestation ? config_.attestation() : Bytes{};
                 if (fresh->session.ClientBuildHello(attestation, hello) == Status::Ok) {
                     fresh->phase = Phase::HelloSent;
-                    sends.push_back({OpcodeClientHello, std::move(hello), false});
+                    fresh->deviceWanted = (body[DeviceIdWire::RequestOffset] & DeviceIdWire::RequestBit) != 0;
+                    sends.push_back({OpcodeClientHello, std::move(hello), Need::Hello});
                 } else {
                     fresh->phase = Phase::Failed;
                     result = Inbound::Fail;
@@ -79,7 +82,8 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
                     const Status s = c.session.ClientAcceptServerHello(body, n);
                     if (s == Status::Ok) {
                         c.phase = Phase::Keyed;
-                        sends.push_back({OpcodeChannelReady, {}, true});
+                        sends.push_back({OpcodeChannelReady, {}, Need::Critical});
+                        sendDevice = c.deviceWanted;
                         result = Inbound::Consume;
                     } else {
                         c.phase = Phase::Failed;
@@ -116,17 +120,28 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
             }
         }
     }
+    // Built outside the lock (it reads the registry, firmware table and drive), and queued after the ready
+    // frame, so it is always sealed.
+    if (sendDevice && config_.deviceId) {
+        Bytes device = config_.deviceId();
+        if (!device.empty()) sends.push_back({DeviceIdWire::Opcode, std::move(device), Need::Optional});
+    }
     // Pushed outside the lock: the send goes back through the outbound hook.
     for (const Pending& p : sends) {
         const bool sent = send_ && send_(conn, p.opcode, p.body.data(), p.body.size());
         if (sent) continue;
+        if (p.need == Need::Optional) {
+            Say("channel: could not send the unique id frame");
+            continue;
+        }
         std::lock_guard<std::mutex> guard(lock_);
         const auto it = conns_.find(conn);
         if (it == conns_.end()) continue;
-        if (p.critical) {
+        if (p.need == Need::Critical) {
             it->second->phase = Phase::Failed; // the server now expects sealed frames we cannot start
             result = Inbound::Fail;
             Say("channel: could not send the channel-ready frame");
+            break; // nothing queued behind it may go out
         } else {
             it->second->phase = Phase::Idle;   // the server never saw a hello; it keeps playing plain
             Say("channel: could not send the client hello; continuing without the channel");
@@ -145,10 +160,11 @@ Engine::Outbound Engine::OnOutbound(void* conn, std::uint16_t opcode, const std:
     switch (c.phase) {
     case Phase::Idle:
     case Phase::HelloSent:
-        return Outbound::Pass;
+        return opcode == DeviceIdWire::Opcode ? Outbound::Refuse : Outbound::Pass; // never sent unsealed
     case Phase::Keyed:
         // Frames pushed before the ready frame stay plaintext (the server accepts them);
         // the ready frame itself is the first sealed one and starts sealing for everything after.
+        if (opcode == DeviceIdWire::Opcode) return Outbound::Refuse;
         if (opcode != OpcodeChannelReady) return Outbound::Pass;
         if (c.session.Seal(opcode, nullptr, 0, replacement) != Status::Ok) {
             c.phase = Phase::Failed;

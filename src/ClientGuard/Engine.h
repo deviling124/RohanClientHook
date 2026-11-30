@@ -23,6 +23,8 @@ struct Config {
     Mode mode = Mode::Disabled;
     std::vector<NovaChannel::PublicKey> pinned;          // trusted server identity keys
     std::function<NovaChannel::Bytes()> attestation;     // opaque bytes sent in the client hello
+    // The Unique ID frame body (shared/DeviceIdProtocol.h). Called only when the server asks for it; empty = send none.
+    std::function<NovaChannel::Bytes()> deviceId;
 };
 
 class Engine {
@@ -62,8 +64,11 @@ private:
             : session(NovaChannel::Session::MakeClient(pinned)) {}
         NovaChannel::Session session;
         Phase phase = Phase::Idle;
+        bool deviceWanted = false; // the server asked for the Unique ID in its offer
     };
-    struct Pending { std::uint16_t opcode; NovaChannel::Bytes body; bool critical; };
+    // Critical: the connection fails without it. Hello: the channel is abandoned. Optional: just skipped.
+    enum class Need { Critical, Hello, Optional };
+    struct Pending { std::uint16_t opcode; NovaChannel::Bytes body; Need need; };
 
     void Say(const char* text) const { if (log_) log_(text); }
     static bool OfferPresent(const std::uint8_t* body, std::size_t n);

@@ -10,6 +10,7 @@
 // size; after a successful call it holds the real length. Nothing here is active unless
 // novaclient.ini says [client_guard] mode=audit|enforce and a server key is pinned.
 #include "ClientGuard.h"
+#include "DeviceId.h"
 #include "Engine.h"
 #include "PinnedKeys.h"
 #include "detours.h"
@@ -109,6 +110,7 @@ void Configure(Mode mode, std::vector<NovaChannel::PublicKey> pinned) {
     Config config;
     config.mode = mode;
     config.pinned = std::move(pinned);
+    config.deviceId = [] { return DeviceIdWire::Build(LocalDevice()); };
     engine = std::make_unique<Engine>(
         std::move(config),
         [](void* conn, std::uint16_t opcode, const std::uint8_t* body, std::size_t n) {
