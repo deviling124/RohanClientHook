@@ -39,6 +39,7 @@
 #include "CostumeEffect/CostumePreview.h"
 #include "CostumeEffect/CostumeGuard.h"
 #include "HunterKit/HunterKitStop.h"
+#include "ClientLimit.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND,UINT,WPARAM,LPARAM);
 namespace {
@@ -375,6 +376,13 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
         }
     }
     if(!Fingerprints()) {Log("Unsupported client build; no hooks installed.");startup=3;return ERROR_REVISION_MISMATCH;}
+    if(!ClientLimit::Acquire()) {
+        Log("Client limit reached; closing.");
+        wchar_t message[96]{};
+        swprintf_s(message,L"You can only run %u game clients on this PC.",ClientLimit::MaxClients);
+        MessageBoxW(nullptr,message,L"Nova Client",MB_OK|MB_ICONWARNING|MB_SETFOREGROUND);
+        ExitProcess(0); // returning an error would also show the startup failure message
+    }
     HMODULE pinned=nullptr;
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                          reinterpret_cast<LPCWSTR>(&NovaClient_Initialize),&pinned)) {startup=3;return GetLastError();}
