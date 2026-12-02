@@ -208,6 +208,15 @@ void __fastcall Ingress(void* self,void*,unsigned mode,void* text,void* name,uns
             if(const auto handler=attackedByPlayer.load()) handler();
             return;
         }
+        // Quest Board kill progress arrives unasked, often before the player has typed anything (no Say header learned yet), so it
+        // is taken without the session check. Only the display line (QuestWire::ParseProgress validates it); it sends nothing back.
+        char progress[256]{};std::size_t p=0;
+        if(ReadString(name,source,sizeof source,s) && std::string_view(source,s)=="[QuestBoard]" &&
+           ReadString(text,progress,sizeof progress,p) && std::string_view(progress,p).substr(0,10)=="QST1 prog ") {
+            std::lock_guard<std::mutex> guard(queueMutex);
+            try {if(incoming.size()<32) incoming.emplace_back(progress,p);} catch(...) {}
+            return;
+        }
     }
     if(caller==reinterpret_cast<void*>(0x402f14) && mode==3 && sender==0 && Bridge::SessionMatches()) {
         char message[256]{},source[32]{};std::size_t n=0,s=0;
