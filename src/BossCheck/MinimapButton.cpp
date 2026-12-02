@@ -29,6 +29,8 @@ void* window = nullptr;
 DispatchFn originalDispatch = nullptr;
 ULONGLONG lastScan = 0;
 int layoutState = -1;
+bool placed = false;
+int placedX = 0, placedY = 0;   // where ShowAtMinimap last put the button
 
 // The window manager's close (thiscall, the window id; ret 4): calls the window's +0x50 and takes it out of the open list.
 // Escape closes popups through it (the only other routine that unlinks a window is the toggle 0x0058C760).
@@ -134,6 +136,7 @@ bool Ensure() {
         *static_cast<unsigned**>(created) = &vtableStorage[1];
         reinterpret_cast<PushBackFn>(0x00526B30)(manager, &created);
         window = created;
+        placed = false;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -151,8 +154,9 @@ void ShowAtMinimap(void* minimap) {
         // Open it while it is not in the open list (first time, or after Escape closed it).
         if (!IsOpen())
             reinterpret_cast<ShowWindowFn>(0x0058C600)(manager, static_cast<int>(WindowId), 1);
-        words[0x3C / 4] = mapX - LeftOfMinimap;
-        words[0x40 / 4] = mapY + BelowTop;
+        words[0x3C / 4] = placedX = mapX - LeftOfMinimap;
+        words[0x40 / 4] = placedY = mapY + BelowTop;
+        placed = true;
         // The controls cache their absolute positions: 0x0056B240 (thiscall, no arguments) recomputes them from the window origin.
         reinterpret_cast<void(__thiscall*)(void*)>(0x0056B240)(window);
         static int logged = 0;
@@ -200,8 +204,19 @@ void Frame() {
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
+    // The popup base class lets the player drag it. Put it back every frame, so it cannot be moved (the position comes from ShowAtMinimap).
+    if (window && placed && Alive()) {
+        __try {
+            auto* words = reinterpret_cast<int*>(window);
+            if (words[0x3C / 4] != placedX || words[0x40 / 4] != placedY) {
+                words[0x3C / 4] = placedX;
+                words[0x40 / 4] = placedY;
+                reinterpret_cast<void(__thiscall*)(void*)>(0x0056B240)(window);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
     const ULONGLONG now = GetTickCount64();
-    if (now - lastScan < 1000) return;   // once a second: the minimap exists once the player is in the world
+    if (now - lastScan < 1000) return;  // once a second: the minimap exists once the player is in the world
     lastScan = now;
     void* minimap = FindMinimap();
     if (minimap && Ensure()) ShowAtMinimap(minimap);
