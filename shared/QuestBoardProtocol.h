@@ -16,6 +16,7 @@
 //   QST1 row <nonce> <index> <period 1|2> <progress> <count> <reward> <done 0|1> <hex name>   daily = 1, weekly = 2
 //   QST1 done <nonce> <rows>                                           ends an answer
 //   QST1 err <nonce> <code>                                            1 off, 3 too many requests, 4 bad request, 5 unavailable
+//   QST1 prog <period 1|2> <progress> <count> <hex name>               unasked: a kill quest moved; shown in the native kill line
 namespace QuestWire {
 inline constexpr std::size_t MaxReply = 160, MaxName = 48, MaxRows = 20;
 inline constexpr unsigned long long MinListGapMs = 2000;
@@ -89,6 +90,24 @@ inline std::string BuildRow(std::uint32_t nonce, int index, int period, int prog
 }
 inline std::string BuildDone(std::uint32_t nonce, int rows) { return "QST1 done " + std::to_string(nonce) + " " + std::to_string(rows); }
 inline std::string BuildError(std::uint32_t nonce, int code) { return "QST1 err " + std::to_string(nonce) + " " + std::to_string(code); }
+
+inline std::string BuildProgress(int period, int progress, int count, std::string_view name) {
+    return "QST1 prog " + std::to_string(period == 2 ? 2 : 1) + " " + std::to_string(Clamp(progress)) + " " +
+           std::to_string(Clamp(count)) + " " + Hex(CleanName(name));
+}
+struct Progress {
+    int period = 1, progress = 0, count = 1;
+    std::string name;
+};
+inline bool ParseProgress(std::string_view text, Progress& out) {
+    const auto w = Words(text);
+    Progress p;
+    if (w.size() != 6 || w[0] != "QST1" || w[1] != "prog" || !Number(w[2], p.period) || (p.period != 1 && p.period != 2) ||
+        !Number(w[3], p.progress) || !Number(w[4], p.count) || p.progress < 0 || p.count < 1 || p.progress > MaxNumber ||
+        p.count > MaxNumber || !Unhex(w[5], p.name)) return false;
+    out = std::move(p);
+    return true;
+}
 
 struct Row {
     int index = 0, period = 1, progress = 0, count = 1, reward = 0;

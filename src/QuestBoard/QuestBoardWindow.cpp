@@ -147,11 +147,28 @@ bool Show() {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// The native quest kill line (the on-screen "5 Wolf killed." message, 4 seconds). The kill packet handler 0x00892B20 shows it with
+// manager = [0x00D3B090], message = [manager + 0x98], 0x0055FF20(message, text); the setter copies the text.
+using KillLineFn = void(__thiscall*)(void*, const char*);
+bool ShowKillLine(const std::string& text) {
+    __try {
+        const auto manager = *reinterpret_cast<const UINT_PTR*>(0x00D3B090);
+        if (manager < 0x10000) return false;
+        void* message = *reinterpret_cast<void* const*>(manager + 0x98);
+        if (!message) return false;
+        reinterpret_cast<KillLineFn>(0x0055FF20)(message, text.c_str());
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 void Notice(const char* text) { EventNotice::ShowLocal((std::string("[Quests] ") + text).c_str()); }
 }  // namespace
 
 void Frame() {
     auto& client = QuestBoardClient::Shared();
+    // Kill progress: the newest line wins, as with several native kills in one frame.
+    const auto steps = client.TakeProgress();
+    if (!steps.empty()) ShowKillLine(QuestBoardClient::ProgressLine(steps.back()));
     if (Bridge::TakeQuestRequest()) {
         if (!LayoutInstalled()) {
             Notice("The Quest Board window is not installed in this client.");

@@ -9,6 +9,7 @@
 namespace QuestBoardClient {
 
 constexpr int RowsPerPage = 6;
+constexpr std::size_t MaxProgress = 8;
 constexpr unsigned long long TimeoutMs = 8000, MinGapMs = 2000;
 // Reasons that never come from the server: 100 = no answer in time, 101 = asked again too soon.
 constexpr int ErrorTimeout = 100, ErrorTooSoon = 101;
@@ -31,6 +32,13 @@ public:
         return true;
     }
     void Receive(std::string_view line) {
+        // Unasked kill progress: kept for the native kill line, the newest few only.
+        QuestWire::Progress step;
+        if (QuestWire::ParseProgress(line, step)) {
+            if (progress_.size() >= MaxProgress) progress_.pop_front();
+            progress_.push_back(std::move(step));
+            return;
+        }
         if (!waiting_) return;
         if (!QuestWire::Apply(pending_, line)) return;
         if (pending_.done || pending_.error) {
@@ -53,9 +61,15 @@ public:
         commands_.clear();
         return out;
     }
+    // Kill progress lines that arrived since the last call, oldest first.
+    std::vector<QuestWire::Progress> TakeProgress() {
+        std::vector<QuestWire::Progress> out(progress_.begin(), progress_.end());
+        progress_.clear();
+        return out;
+    }
     // True once after an answer (or a failure) arrived.
     bool TakeUpdate() { const bool v = update_; update_ = false; return v; }
-    void Reset() { commands_.clear(); waiting_ = update_ = started_ = false; list_ = {}; pending_ = {}; page_ = 0; error_ = 0; rejected_ = 0; }
+    void Reset() { commands_.clear(); progress_.clear(); waiting_ = update_ = started_ = false; list_ = {}; pending_ = {}; page_ = 0; error_ = 0; rejected_ = 0; }
 
     // Paging: 6 rows per page. Pages() is at least 1.
     int Pages() const { const int n = static_cast<int>(list_.rows.size()); return n <= 0 ? 1 : (n + RowsPerPage - 1) / RowsPerPage; }
@@ -80,6 +94,7 @@ private:
     }
     QuestWire::List list_, pending_;
     std::deque<std::string> commands_;
+    std::deque<QuestWire::Progress> progress_;
     std::uint32_t nonce_ = 0;
     unsigned long long startedAt_ = 0;
     bool started_ = false, waiting_ = false, update_ = false;
@@ -129,6 +144,10 @@ inline std::string SummaryText(const QuestWire::List& list, bool waiting, int er
     std::string text = "Streak " + std::to_string(list.streak) + (list.streak == 1 ? " day" : " days");
     text += "   Today " + std::to_string(list.pointsToday) + (list.cap > 0 ? " / " + std::to_string(list.cap) : std::string()) + " EP";
     return text;
+}
+// The native kill line for a kill quest step, e.g. "Defeat 200 monsters 3 / 200".
+inline std::string ProgressLine(const QuestWire::Progress& step) {
+    return Clip(step.name, 40) + " " + std::to_string(step.progress) + " / " + std::to_string(step.count);
 }
 inline std::string PageText(int page, int pages) { return "Page " + std::to_string(page + 1) + " / " + std::to_string(pages); }
 }  // namespace QuestBoardClient

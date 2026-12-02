@@ -79,8 +79,19 @@ int main() {
     Check(!client.waiting() && client.TakeUpdate() && client.error() == ErrorTimeout, "timeout ends the request");
     Check(client.Refresh(30000) && !client.Refresh(30500), "request spacing");
 
+    // Kill progress lines arrive unasked, also while no list request is open.
+    client.Receive(QuestWire::BuildProgress(1, 3, 200, "Defeat 200 monsters"));
+    client.Receive(QuestWire::BuildProgress(2, 4, 200, "Weekly hunt"));
+    client.Receive("QST1 prog 3 1 2 41");
+    auto steps = client.TakeProgress();
+    Check(steps.size() == 2 && steps[0].progress == 3 && steps[1].period == 2 && client.TakeProgress().empty(), "progress lines are kept once");
+    Check(ProgressLine(steps[0]) == "Defeat 200 monsters 3 / 200", "native kill line text");
+    for (int i = 0; i < 20; ++i) client.Receive(QuestWire::BuildProgress(1, i + 1, 200, "Q"));
+    steps = client.TakeProgress();
+    Check(steps.size() == MaxProgress && steps.back().progress == 20, "only the newest progress lines are kept");
+    client.Receive(QuestWire::BuildProgress(1, 1, 2, "Q"));
     client.Reset();
-    Check(!client.waiting() && client.Pages() == 1 && client.TakeCommands().empty() && client.error() == 0, "reset forgets everything");
+    Check(!client.waiting() && client.Pages() == 1 && client.TakeCommands().empty() && client.TakeProgress().empty() && client.error() == 0, "reset forgets everything");
     std::printf("QuestBoardClientTests: %d checks passed.\n", checks);
     return 0;
 }
