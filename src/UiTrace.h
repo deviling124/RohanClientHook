@@ -22,6 +22,8 @@ void SetInspectHover(int box);   // item box of the inspect window under the cur
 // Status dot of Boss Check row 0..5: 0 none (empty row), 1 alive (green), 2 dead (red). Drawn only when the icon resolver is attached,
 // which it is when the layout file boss_check.ui exists in the client folder.
 void SetBossDot(int row, int state);
+// The same for Quest Board row 0..5: 1 finished (green), 2 in progress (red), 0 none.
+void SetQuestDot(int row, int state);
 bool ShowTooltipFor(unsigned itemType);
 bool ShowTooltipRecord(const unsigned char* record61);
 // The tooltip of an item object the client already holds (a bag item), as the inventory shows it. The tooltip window keeps the

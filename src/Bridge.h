@@ -19,6 +19,8 @@ void RequestBook();
 void RequestInspect(const char* name);
 // True once after the Boss Check window was requested (a click on the minimap skull button).
 bool TakeBossRequest();
+// True once after `.quests` was typed in Say chat (the Quest Board window was requested).
+bool TakeQuestRequest();
 // Opens the Boss Check window as a click (the minimap button) and teaches the Say header if needed.
 void OpenBossCheck();
 // Teaches the Say header if the player has not chatted yet, so a queued command (a click in the Boss Check window) can be sent.

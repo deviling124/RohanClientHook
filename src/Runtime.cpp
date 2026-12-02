@@ -30,6 +30,7 @@
 #include "StatusTrace.h"
 #include "Inspect/InspectWindow.h"
 #include "BossCheck/BossCheckWindow.h"
+#include "QuestBoard/QuestBoardWindow.h"
 #include "BossCheck/MinimapButton.h"
 #include "Inspect/PlayerMenu.h"
 #include "CollectionBook/NpcMenu.h"
@@ -263,6 +264,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* self,const RECT* source,cons
                                    HWND overrideWindow,const RGNDATA* dirtyRegion) {
     InspectWindow::Frame(); // the inspect window (`.inspect <name>`)
     BossCheckWindow::Frame(); // the Boss Check window
+    QuestBoardWindow::Frame(); // the Quest Board window (`.quests`)
     CostumeWindow::Frame(); // the Costume Effect window (`.costume`)
     EventPopupWindow::Frame(); // the Event Manager join popup
     MinimapButton::Frame(); // the Boss Check button on the minimap
