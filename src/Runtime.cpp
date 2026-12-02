@@ -156,6 +156,7 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT message,WPARAM w,LPARAM l) {
     if(message==WM_APP+0x391) {Bridge::Pump();return 0;}
     if(message==WM_APP+0x392) {KioskSearch::Frame();return 0;}
     if(message==WM_APP+0x393) {CostumeWindow::UpdatePreview();return 0;}
+    if(message==WM_KEYDOWN && w==VK_ESCAPE) MinimapButton::OnEscape();
     if(guiReady && GetCurrentThreadId()==renderThread) {
         if(visible && message==WM_KEYDOWN && w==VK_ESCAPE) {
             window.Close();eventShop.Close();SetVisible(false);return 0;
@@ -414,6 +415,7 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=CombatStatLines::Attach();
     if(result==NO_ERROR) result=CostumePreview::Attach();
     if(result==NO_ERROR) result=CostumeGuard::Attach();
+    if(result==NO_ERROR) result=MinimapButton::Attach();
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalCreate9),reinterpret_cast<PVOID>(Create9));
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalInputCreate),reinterpret_cast<PVOID>(CreateInput));
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalAsync),reinterpret_cast<PVOID>(AsyncKey));
