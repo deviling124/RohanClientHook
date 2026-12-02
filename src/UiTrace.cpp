@@ -325,6 +325,9 @@ constexpr int BossDotRows = 6;
 constexpr int BossDotAliveImage = 3963;
 constexpr int BossDotDeadImage = 3964;
 volatile LONG bossDot[BossDotRows]{};
+// Quest Board status dots: 0x70E0 + row (DOT_BASE in tools/make_questboard_layout.py in the server repo), the same two pictures.
+constexpr int QuestDotIds = 0x70E0;
+volatile LONG questDot[BossDotRows]{};
 constexpr int CostumeIconId = 0x70D0;     // ICON_ID in tools/make_costume_effect_layout.py
 volatile LONG costumeIcon = 0;            // item type shown in the Costume Effect window, 0 = none
 // Button hover glow: 0x7050 + key (fill) and 0x7070 + key (border) resolve to the glow textures only for the hovered button.
@@ -396,6 +399,12 @@ void __fastcall DetourImageResolve(void* self, void* edx, std::uint32_t* out, in
     }
     if (id >= BossDotIds && id < BossDotIds + BossDotRows) {
         const LONG state = bossDot[id - BossDotIds];
+        if (state == 1 || state == 2) originalResolve(self, out, state == 1 ? BossDotAliveImage : BossDotDeadImage);
+        else out[0] = out[1] = 0xFFFFFFFFu;
+        return;
+    }
+    if (id >= QuestDotIds && id < QuestDotIds + BossDotRows) {
+        const LONG state = questDot[id - QuestDotIds];
         if (state == 1 || state == 2) originalResolve(self, out, state == 1 ? BossDotAliveImage : BossDotDeadImage);
         else out[0] = out[1] = 0xFFFFFFFFu;
         return;
@@ -1273,6 +1282,9 @@ void HideTooltip() { HideItemTooltip(); }
 void SetInspectHover(int box) { inspectHover = box; }
 void SetBossDot(int row, int state) {
     if (row >= 0 && row < BossDotRows) bossDot[row] = state;
+}
+void SetQuestDot(int row, int state) {
+    if (row >= 0 && row < BossDotRows) questDot[row] = state;
 }
 void SetInspectPage(int page) { inspectPage = page == 2 ? 2 : 1; }
 

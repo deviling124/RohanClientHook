@@ -1,6 +1,7 @@
 #include "MinimapButton.h"
 #include "../Bridge.h"
 #include <windows.h>
+#include "detours.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -28,6 +29,24 @@ void* window = nullptr;
 DispatchFn originalDispatch = nullptr;
 ULONGLONG lastScan = 0;
 int layoutState = -1;
+
+// The window manager's close (thiscall, the window id; ret 4): calls the window's +0x50 and takes it out of the open list.
+// Escape closes popups through it (the only other routine that unlinks a window is the toggle 0x0058C760).
+constexpr UINT_PTR CloseAddress = 0x00585AD0;
+using CloseFn = void(__thiscall*)(void*, int);
+CloseFn originalClose = reinterpret_cast<CloseFn>(CloseAddress);
+volatile ULONGLONG lastEscape = 0;
+constexpr ULONGLONG EscapeWindowMs = 500;
+
+bool EscapeJustPressed() {
+    return (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0 || GetTickCount64() - lastEscape < EscapeWindowMs;
+}
+
+// The button is part of the HUD: Escape must not close it. Every other close (map change, character list) goes through as usual.
+void __fastcall Close(void* self, void*, int id) {
+    if (id == static_cast<int>(WindowId) && window && EscapeJustPressed()) return;
+    originalClose(self, id);
+}
 
 bool LayoutInstalled() {
     if (layoutState < 0)
@@ -77,6 +96,23 @@ bool Alive() {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// True when the window is in the manager's list of open windows (head at +0x10; a node holds the next node at +0 and the window
+// at +8; the window's id is at +0x34). Escape closes popups by taking them out of this list; the byte at +0x38 stays set.
+bool IsOpen() {
+    __try {
+        const auto* manager = *reinterpret_cast<const unsigned char* const*>(ManagerGlobal);
+        if (!manager) return false;
+        const auto* head = *reinterpret_cast<const unsigned char* const*>(manager + 0x10);
+        const auto* node = *reinterpret_cast<const unsigned char* const*>(head);
+        for (int i = 0; node != head && i < 1024; ++i) {
+            const auto* open = *reinterpret_cast<const unsigned char* const*>(node + 8);
+            if (*reinterpret_cast<const int*>(open + 0x34) == static_cast<int>(WindowId)) return true;
+            node = *reinterpret_cast<const unsigned char* const*>(node);
+        }
+        return false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 // True when the window exists (built now or earlier). The stock manager drops every window when the player returns to the character list.
 bool Ensure() {
     if (window && !Alive()) window = nullptr;
@@ -112,8 +148,8 @@ void ShowAtMinimap(void* minimap) {
         const int mapX = map[0x3C / 4], mapY = map[0x40 / 4], mapW = map[0x44 / 4];
         if (mapW < 100 || mapW > 400 || mapX < 0 || mapY < -50) return;   // not laid out yet
         auto* words = reinterpret_cast<int*>(window);
-        // The visible flag is the byte at +0x38 (the word around it holds other data); show the window while it is 0.
-        if (!*reinterpret_cast<const unsigned char*>(reinterpret_cast<const unsigned char*>(window) + 0x38))
+        // Open it while it is not in the open list (first time, or after Escape closed it).
+        if (!IsOpen())
             reinterpret_cast<ShowWindowFn>(0x0058C600)(manager, static_cast<int>(WindowId), 1);
         words[0x3C / 4] = mapX - LeftOfMinimap;
         words[0x40 / 4] = mapY + BelowTop;
@@ -137,8 +173,33 @@ void ShowAtMinimap(void* minimap) {
 }
 }  // namespace
 
+void OnEscape() { lastEscape = GetTickCount64(); }
+
+bool MatchesReference(const unsigned char* base) {
+    __try {
+        if (!base) return false;
+        constexpr unsigned char close[] = {0x56,0x57,0x8B,0xF9,0x8B,0x47,0x10,0x8B,0x30,0x3B,0xF0};
+        return !std::memcmp(base + CloseAddress - 0x400000, close, sizeof close);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+LONG Attach() {
+    if (!MatchesReference(reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr)))) return NO_ERROR;
+    return DetourAttach(&reinterpret_cast<PVOID&>(originalClose), reinterpret_cast<PVOID>(Close));
+}
+
 void Frame() {
     if (!LayoutInstalled()) return;
+    // The game closes every popup on Escape. Reopen the button on the very next frame; the window keeps its position.
+    if (window && Alive() && !IsOpen()) {
+        __try {
+            {
+                const auto manager = *reinterpret_cast<void**>(ManagerGlobal);
+                reinterpret_cast<ShowWindowFn>(0x0058C600)(manager, static_cast<int>(WindowId), 1);
+                reinterpret_cast<void(__thiscall*)(void*)>(0x0056B240)(window);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
     const ULONGLONG now = GetTickCount64();
     if (now - lastScan < 1000) return;   // once a second: the minimap exists once the player is in the world
     lastScan = now;
