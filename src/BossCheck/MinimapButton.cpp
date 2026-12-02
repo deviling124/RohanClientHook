@@ -139,6 +139,17 @@ void ShowAtMinimap(void* minimap) {
 
 void Frame() {
     if (!LayoutInstalled()) return;
+    // The game hides every popup on Escape. Bring the button back on the very next frame instead of waiting for the once-a-second
+    // scan below, so it does not visibly blink out. The position is kept from the last layout, so only the visible flag is restored.
+    if (window && Alive()) {
+        __try {
+            if (!*(reinterpret_cast<const unsigned char*>(window) + 0x38)) {
+                const auto manager = *reinterpret_cast<void**>(ManagerGlobal);
+                reinterpret_cast<ShowWindowFn>(0x0058C600)(manager, static_cast<int>(WindowId), 1);
+                reinterpret_cast<void(__thiscall*)(void*)>(0x0056B240)(window);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
     const ULONGLONG now = GetTickCount64();
     if (now - lastScan < 1000) return;   // once a second: the minimap exists once the player is in the world
     lastScan = now;
