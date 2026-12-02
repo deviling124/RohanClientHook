@@ -113,8 +113,18 @@ inline std::string ProgressText(const QuestWire::Row& row) {
 inline std::string TagText(const QuestWire::Row& row) {
     return std::string(row.period == 2 ? "Weekly" : "Daily") + " +" + std::to_string(row.reward) + " EP";
 }
+// One short line for the summary row (the full sentences above are too long for it).
+inline const char* ShortError(int code) {
+    switch (code) {
+    case QuestWire::ErrOff: return "Quests are off on this server.";
+    case QuestWire::ErrBusy: case ErrorTooSoon: return "Please wait a moment.";
+    case QuestWire::ErrUnavailable: return "Quests are unavailable right now.";
+    case ErrorTimeout: return "No answer. Is the server updated?";
+    default: return "The Quest Board failed.";
+    }
+}
 inline std::string SummaryText(const QuestWire::List& list, bool waiting, int error) {
-    if (error) return ErrorText(error);
+    if (error) return ShortError(error);
     if (!list.haveHead) return waiting ? "Loading quests..." : "No quests yet.";
     std::string text = "Streak " + std::to_string(list.streak) + (list.streak == 1 ? " day" : " days");
     text += "   Today " + std::to_string(list.pointsToday) + (list.cap > 0 ? " / " + std::to_string(list.cap) : std::string()) + " EP";

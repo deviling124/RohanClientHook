@@ -71,7 +71,7 @@ int main() {
     commands = client.TakeCommands();
     client.Receive(QuestWire::BuildError(NonceOf(commands[0]), QuestWire::ErrOff));
     Check(client.TakeUpdate() && client.error() == QuestWire::ErrOff && !client.waiting(), "server error ends the request");
-    Check(SummaryText(client.list(), false, client.error()) == ErrorText(QuestWire::ErrOff), "error shown in the summary");
+    Check(SummaryText(client.list(), false, client.error()) == ShortError(QuestWire::ErrOff), "error shown in the summary");
     Check(client.Refresh(20000), "refresh for timeout");
     client.Tick(25000);
     Check(client.waiting(), "still waiting before the timeout");
