@@ -50,6 +50,18 @@ void __fastcall Close(void* self, void*, int id) {
     originalClose(self, id);
 }
 
+// The popup base class's drag update (thiscall, no arguments, returns bool): while a pressed control is held it sets the window origin to
+// the mouse position minus the grab offset (+0xE4/+0xE8). The popup mouse handler calls it directly, not through the button dispatcher.
+constexpr UINT_PTR DragAddress = 0x004D2430;
+using DragFn = unsigned char(__thiscall*)(void*);
+DragFn originalDrag = reinterpret_cast<DragFn>(DragAddress);
+
+// The button is fixed: the drag update is skipped for it, every other popup drags as before.
+unsigned char __fastcall DragUpdate(void* self, void*) {
+    if (self == window && window) return 0;
+    return originalDrag(self);
+}
+
 bool LayoutInstalled() {
     if (layoutState < 0)
         layoutState = GetFileAttributesW(L"Bitmaps\\Interface4\\UI\\boss_button.ui") != INVALID_FILE_ATTRIBUTES &&
@@ -59,8 +71,10 @@ bool LayoutInstalled() {
 
 // The window's own button dispatcher: the only button opens Boss Check; everything else stays with the stock handler.
 unsigned char __fastcall Dispatch(void* self, void*, int key, int kind, int arg) {
-    if (self == window && key == 0 && kind == 0) {   // a completed click
-        Bridge::OpenBossCheck();
+    // The popup base class treats button 0 as the window's drag bar (press and hold moves the window). This window's only button is
+    // button 0, so it never reaches the stock handler: a completed click opens Boss Check, every other event (press, hold, drag) is ignored.
+    if (self == window && key == 0) {
+        if (kind == 0) Bridge::OpenBossCheck();   // a completed click
         return 1;
     }
     return originalDispatch(self, key, kind, arg);
@@ -183,13 +197,17 @@ bool MatchesReference(const unsigned char* base) {
     __try {
         if (!base) return false;
         constexpr unsigned char close[] = {0x56,0x57,0x8B,0xF9,0x8B,0x47,0x10,0x8B,0x30,0x3B,0xF0};
-        return !std::memcmp(base + CloseAddress - 0x400000, close, sizeof close);
+        constexpr unsigned char drag[] = {0x56,0x8B,0xF1,0x8A,0x86,0xEC,0x00,0x00,0x00,0x84,0xC0};
+        return !std::memcmp(base + CloseAddress - 0x400000, close, sizeof close) &&
+               !std::memcmp(base + DragAddress - 0x400000, drag, sizeof drag);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 LONG Attach() {
     if (!MatchesReference(reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr)))) return NO_ERROR;
-    return DetourAttach(&reinterpret_cast<PVOID&>(originalClose), reinterpret_cast<PVOID>(Close));
+    LONG result = DetourAttach(&reinterpret_cast<PVOID&>(originalClose), reinterpret_cast<PVOID>(Close));
+    if (result == NO_ERROR) result = DetourAttach(&reinterpret_cast<PVOID&>(originalDrag), reinterpret_cast<PVOID>(DragUpdate));
+    return result;
 }
 
 void Frame() {
