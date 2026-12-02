@@ -29,6 +29,8 @@ void* window = nullptr;
 DispatchFn originalDispatch = nullptr;
 ULONGLONG lastScan = 0;
 int layoutState = -1;
+bool placed = false;
+int placedX = 0, placedY = 0;   // where ShowAtMinimap last put the button
 
 // The window manager's close (thiscall, the window id; ret 4): calls the window's +0x50 and takes it out of the open list.
 // Escape closes popups through it (the only other routine that unlinks a window is the toggle 0x0058C760).
@@ -48,6 +50,18 @@ void __fastcall Close(void* self, void*, int id) {
     originalClose(self, id);
 }
 
+// The popup base class's drag update (thiscall, no arguments, returns bool): while a pressed control is held it sets the window origin to
+// the mouse position minus the grab offset (+0xE4/+0xE8). The popup mouse handler calls it directly, not through the button dispatcher.
+constexpr UINT_PTR DragAddress = 0x004D2430;
+using DragFn = unsigned char(__thiscall*)(void*);
+DragFn originalDrag = reinterpret_cast<DragFn>(DragAddress);
+
+// The button is fixed: the drag update is skipped for it, every other popup drags as before.
+unsigned char __fastcall DragUpdate(void* self, void*) {
+    if (self == window && window) return 0;
+    return originalDrag(self);
+}
+
 bool LayoutInstalled() {
     if (layoutState < 0)
         layoutState = GetFileAttributesW(L"Bitmaps\\Interface4\\UI\\boss_button.ui") != INVALID_FILE_ATTRIBUTES &&
@@ -57,8 +71,10 @@ bool LayoutInstalled() {
 
 // The window's own button dispatcher: the only button opens Boss Check; everything else stays with the stock handler.
 unsigned char __fastcall Dispatch(void* self, void*, int key, int kind, int arg) {
-    if (self == window && key == 0 && kind == 0) {   // a completed click
-        Bridge::OpenBossCheck();
+    // The popup base class treats button 0 as the window's drag bar (press and hold moves the window). This window's only button is
+    // button 0, so it never reaches the stock handler: a completed click opens Boss Check, every other event (press, hold, drag) is ignored.
+    if (self == window && key == 0) {
+        if (kind == 0) Bridge::OpenBossCheck();   // a completed click
         return 1;
     }
     return originalDispatch(self, key, kind, arg);
@@ -134,6 +150,7 @@ bool Ensure() {
         *static_cast<unsigned**>(created) = &vtableStorage[1];
         reinterpret_cast<PushBackFn>(0x00526B30)(manager, &created);
         window = created;
+        placed = false;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -151,8 +168,9 @@ void ShowAtMinimap(void* minimap) {
         // Open it while it is not in the open list (first time, or after Escape closed it).
         if (!IsOpen())
             reinterpret_cast<ShowWindowFn>(0x0058C600)(manager, static_cast<int>(WindowId), 1);
-        words[0x3C / 4] = mapX - LeftOfMinimap;
-        words[0x40 / 4] = mapY + BelowTop;
+        words[0x3C / 4] = placedX = mapX - LeftOfMinimap;
+        words[0x40 / 4] = placedY = mapY + BelowTop;
+        placed = true;
         // The controls cache their absolute positions: 0x0056B240 (thiscall, no arguments) recomputes them from the window origin.
         reinterpret_cast<void(__thiscall*)(void*)>(0x0056B240)(window);
         static int logged = 0;
@@ -179,13 +197,17 @@ bool MatchesReference(const unsigned char* base) {
     __try {
         if (!base) return false;
         constexpr unsigned char close[] = {0x56,0x57,0x8B,0xF9,0x8B,0x47,0x10,0x8B,0x30,0x3B,0xF0};
-        return !std::memcmp(base + CloseAddress - 0x400000, close, sizeof close);
+        constexpr unsigned char drag[] = {0x56,0x8B,0xF1,0x8A,0x86,0xEC,0x00,0x00,0x00,0x84,0xC0};
+        return !std::memcmp(base + CloseAddress - 0x400000, close, sizeof close) &&
+               !std::memcmp(base + DragAddress - 0x400000, drag, sizeof drag);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 LONG Attach() {
     if (!MatchesReference(reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr)))) return NO_ERROR;
-    return DetourAttach(&reinterpret_cast<PVOID&>(originalClose), reinterpret_cast<PVOID>(Close));
+    LONG result = DetourAttach(&reinterpret_cast<PVOID&>(originalClose), reinterpret_cast<PVOID>(Close));
+    if (result == NO_ERROR) result = DetourAttach(&reinterpret_cast<PVOID&>(originalDrag), reinterpret_cast<PVOID>(DragUpdate));
+    return result;
 }
 
 void Frame() {
@@ -200,8 +222,19 @@ void Frame() {
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
+    // The popup base class lets the player drag it. Put it back every frame, so it cannot be moved (the position comes from ShowAtMinimap).
+    if (window && placed && Alive()) {
+        __try {
+            auto* words = reinterpret_cast<int*>(window);
+            if (words[0x3C / 4] != placedX || words[0x40 / 4] != placedY) {
+                words[0x3C / 4] = placedX;
+                words[0x40 / 4] = placedY;
+                reinterpret_cast<void(__thiscall*)(void*)>(0x0056B240)(window);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
     const ULONGLONG now = GetTickCount64();
-    if (now - lastScan < 1000) return;   // once a second: the minimap exists once the player is in the world
+    if (now - lastScan < 1000) return;  // once a second: the minimap exists once the player is in the world
     lastScan = now;
     void* minimap = FindMinimap();
     if (minimap && Ensure()) ShowAtMinimap(minimap);
