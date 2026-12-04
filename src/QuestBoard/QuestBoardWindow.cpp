@@ -1,5 +1,6 @@
 #include "QuestBoardWindow.h"
 #include "QuestBoardClient.h"
+#include "QuestPassWindow.h"
 #include "../Bridge.h"
 #include "../CustomEvents/EventNotice.h"
 #include "../UiTrace.h"
@@ -169,6 +170,11 @@ void Frame() {
     // Kill progress: the newest line wins, as with several native kills in one frame.
     const auto steps = client.TakeProgress();
     if (!steps.empty()) ShowKillLine(QuestBoardClient::ProgressLine(steps.back()));
+    if (QuestPassWindow::Installed()) {   // the pass window replaces this one
+        const bool open = Bridge::TakeQuestRequest();
+        QuestPassWindow::Frame(open, client.TakeUpdate());
+        return;
+    }
     if (Bridge::TakeQuestRequest()) {
         if (!LayoutInstalled()) {
             Notice("The Quest Board window is not installed in this client.");

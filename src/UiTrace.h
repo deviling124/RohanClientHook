@@ -24,6 +24,11 @@ void SetInspectHover(int box);   // item box of the inspect window under the cur
 void SetBossDot(int row, int state);
 // The same for Quest Board row 0..5: 1 finished (green), 2 in progress (red), 0 none.
 void SetQuestDot(int row, int state);
+// Quest Pass window (layout quest_pass.ui). Slot 0..17: item icon (0 = none) and the "can be claimed" frame. Bar part 0..29: filled.
+// Quest row 0..6: 0 empty, 1 in progress, 2 finished.
+void SetPassSlot(int slot, unsigned itemType, bool claimable);
+void SetPassBar(int part, bool filled);
+void SetPassRow(int row, int state);
 bool ShowTooltipFor(unsigned itemType);
 bool ShowTooltipRecord(const unsigned char* record61);
 // The tooltip of an item object the client already holds (a bag item), as the inventory shows it. The tooltip window keeps the
