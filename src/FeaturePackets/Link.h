@@ -98,8 +98,9 @@ public:
     bool SendLine(const std::string& command) {
         using namespace FeatureWire;
         const LineFeature* f = FeatureOfCommand(command);
-        if (!f || !PlainText(reinterpret_cast<const std::uint8_t*>(command.data()), command.size(), MaxCommandBytes)) return false;
-        const bool sent = Send({f->feature, LineVersion, LineCommand, 0}, Bytes(command.begin(), command.end()));
+        Bytes payload;
+        if (!f || !EncodeCommand(*f, command, payload)) return false;
+        const bool sent = Send({f->feature, LineVersion, LineCommand, 0}, payload);
         NoteRoute(f->feature, sent);
         return sent;
     }
@@ -118,11 +119,9 @@ public:
     static std::string ReplyLine(const FeatureWire::Message& m) {
         using namespace FeatureWire;
         const LineFeature* f = FindLineFeature(m.header.feature);
-        if (!f || m.header.version != LineVersion || m.header.message != LineReply || m.payload.size() > MaxLineBytes) return {};
-        for (const std::uint8_t c : m.payload)
-            if (c < 0x20) return {};
-        const std::string line(m.payload.begin(), m.payload.end()), prefix = f->reply;
-        return !prefix.empty() && line.compare(0, prefix.size(), prefix) == 0 ? line : std::string();
+        std::string line;
+        if (!f || m.header.version != LineVersion || m.header.message != LineReply || !DecodeReply(*f, m.payload, line)) return {};
+        return line;
     }
     std::deque<FeatureWire::Message> Take() {
         std::lock_guard<std::mutex> guard(lock_);

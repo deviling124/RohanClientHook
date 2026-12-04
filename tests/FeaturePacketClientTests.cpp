@@ -77,11 +77,13 @@ int main() {
     Check(!link.SendLine(".cbk1 mine 1"), "a feature the server does not have stays on chat");
     Check(!link.SendLine(".dropbuff give 1 1") && !link.SendLine("hello"), "ordinary chat is never taken");
     const std::string reply = "INS1 error 1 2";
-    const Bytes line = Build({Inspect, LineVersion, LineReply, 0}, Bytes(reply.begin(), reply.end()));
+    Bytes fields;
+    Check(EncodeReply(*FindLineFeature(Inspect), reply, fields), "reply encodes");
+    const Bytes line = Build({Inspect, LineVersion, LineReply, 0}, fields);
     link.Receive(conn, line.data(), line.size());
     Check(FeaturePackets::Link::ReplyLine(link.Take().at(0)) == reply, "reply line");
     Message wrong{{Inspect, LineVersion, LineReply, 0}, Bytes{'C', 'B', 'K', '1', ' '}};
-    Check(FeaturePackets::Link::ReplyLine(wrong).empty(), "another feature's prefix is refused");
+    Check(FeaturePackets::Link::ReplyLine(wrong).empty(), "text is not a binary payload");
     link.SendLine(".ins1 view 2 Bob");
     unsigned packetLogs = 0, chatLogs = 0, agreedLogs = 0;
     for (const auto& text : logs) {

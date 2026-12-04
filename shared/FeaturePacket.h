@@ -108,12 +108,14 @@ inline bool ParseBossRows(const Bytes& p, std::vector<BossRow>& out) {
     return at == p.size();
 }
 
-// Line features, version 1: the payload is the text the chat route used, without a terminator. Message 1 is one
-// command (client to server), message 2 one reply line (server to client). The request field is 0: the lines
-// carry their own nonce. The command prefix and the sender and prefix of reply lines are fixed per feature.
-inline constexpr std::uint8_t LineVersion = 1;
+// Line features, version 2. Message 1 is one command (client to server), message 2 one reply line (server to
+// client). The request field is 0: the lines carry their own nonce. The payload is binary: the fields of the
+// line after its first word (`.ins1`, `INS1`, ...), which the feature id already says. See EncodeFields.
+// Both ends keep the text form in memory, so the parsers and windows are the same on the chat route.
+inline constexpr std::uint8_t LineVersion = 2;
 enum LineMessage : std::uint8_t { LineCommand = 1, LineReply = 2 };
-inline constexpr std::size_t MaxCommandBytes = 160, MaxLineBytes = 213;
+inline constexpr std::size_t MaxCommandBytes = 160, MaxLineBytes = 213; // as text
+inline constexpr std::size_t MaxFieldBytes = 256;                       // as a packet payload
 struct LineFeature {
     std::uint8_t feature;
     const char* name;    // for logs and the ini switch
@@ -136,13 +138,6 @@ inline const LineFeature* FindLineFeature(std::uint8_t feature) {
         if (f.feature == feature) return &f;
     return nullptr;
 }
-// Printable ASCII only, within `max`.
-inline bool PlainText(const std::uint8_t* text, std::size_t n, std::size_t max) {
-    if (!text || !n || n > max) return false;
-    for (std::size_t i = 0; i < n; ++i)
-        if (text[i] < 0x20 || text[i] > 0x7E) return false;
-    return true;
-}
 inline bool IsCommandOf(const LineFeature& f, const std::string& text) {
     const std::string prefix = f.command;
     return f.exact ? text == prefix : text.size() > prefix.size() && text.compare(0, prefix.size(), prefix) == 0;
@@ -151,6 +146,178 @@ inline const LineFeature* FeatureOfCommand(const std::string& text) {
     for (const LineFeature& f : LineFeatures)
         if (IsCommandOf(f, text)) return &f;
     return nullptr;
+}
+
+// Binary fields. Each starts with a type byte:
+//   0 word    u8 index into Words
+//   1 number  varint (7 bits a byte, low first)
+//   2 number  varint, negative
+//   3 bytes   u8 length, raw bytes (written as lower case hex in the text form: names, item records)
+//   4 id      16 bytes (a GUID)
+//   5 text    u8 length, printable ASCII without spaces (anything else, rarely used)
+// Only add to the end of Words.
+inline constexpr const char* Words[] = {
+    "list", "view", "info", "reg", "eq", "act", "up", "claim", "dlist", "dis", "mine", "poll", "make", "buy",
+    "open", "pass", "all", "join", "head", "attr", "stat", "vit", "res", "rec", "done", "error", "err", "row",
+    "prog", "rw", "pend", "wait", "state", "set", "items", "fx", "own", "dstate", "ditem", "dgot", "opened",
+    "detail", "recipe", "copy", "result", "-"};
+inline constexpr std::size_t WordCount = sizeof Words / sizeof Words[0];
+enum FieldType : std::uint8_t { FieldWord = 0, FieldNumber = 1, FieldNegative = 2, FieldRaw = 3, FieldId = 4, FieldText = 5 };
+
+namespace detail {
+inline int Nibble(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+inline bool HexBytes(const std::string& text, Bytes& out) {
+    if (text.empty() || text.size() % 2) return false;
+    for (std::size_t i = 0; i < text.size(); i += 2) {
+        const int high = Nibble(text[i]), low = Nibble(text[i + 1]);
+        if (high < 0 || low < 0) return false;
+        out.push_back(static_cast<std::uint8_t>(high * 16 + low));
+    }
+    return true;
+}
+inline void AppendHex(std::string& out, std::uint8_t byte) {
+    out += "0123456789abcdef"[byte >> 4];
+    out += "0123456789abcdef"[byte & 15];
+}
+inline bool IsDash(std::size_t i) { return i == 8 || i == 13 || i == 18 || i == 23; }
+// A number exactly as std::to_string writes it (no sign for zero, no leading zeros).
+inline bool Decimal(const std::string& text, bool& negative, std::uint64_t& value) {
+    negative = !text.empty() && text[0] == '-';
+    const std::size_t from = negative ? 1 : 0, digits = text.size() - from;
+    if (!digits || digits > 19 || (text[from] == '0' && (digits > 1 || negative))) return false;
+    value = 0;
+    for (std::size_t i = from; i < text.size(); ++i) {
+        if (text[i] < '0' || text[i] > '9') return false;
+        value = value * 10 + static_cast<unsigned>(text[i] - '0');
+    }
+    return true;
+}
+inline bool EncodeWord(const std::string& word, Bytes& out) {
+    if (word.empty() || word.size() > 255) return false;
+    for (const char c : word)
+        if (c < 0x21 || c > 0x7E) return false;
+    for (std::size_t i = 0; i < WordCount; ++i)
+        if (word == Words[i]) {
+            out.push_back(FieldWord);
+            out.push_back(static_cast<std::uint8_t>(i));
+            return true;
+        }
+    bool negative = false;
+    std::uint64_t value = 0;
+    if (Decimal(word, negative, value)) {
+        out.push_back(negative ? FieldNegative : FieldNumber);
+        do {
+            out.push_back(static_cast<std::uint8_t>((value & 0x7F) | (value > 0x7F ? 0x80 : 0)));
+            value >>= 7;
+        } while (value);
+        return true;
+    }
+    Bytes raw;
+    if (word.size() == 36 && word[8] == '-' && word[13] == '-' && word[18] == '-' && word[23] == '-') {
+        std::string hex;
+        for (std::size_t i = 0; i < word.size(); ++i)
+            if (!IsDash(i)) hex += word[i];
+        if (hex.size() == 32 && HexBytes(hex, raw)) {
+            out.push_back(FieldId);
+            out.insert(out.end(), raw.begin(), raw.end());
+            return true;
+        }
+        raw.clear();
+    }
+    if (HexBytes(word, raw)) {
+        out.push_back(FieldRaw);
+        out.push_back(static_cast<std::uint8_t>(raw.size()));
+        out.insert(out.end(), raw.begin(), raw.end());
+        return true;
+    }
+    out.push_back(FieldText);
+    out.push_back(static_cast<std::uint8_t>(word.size()));
+    out.insert(out.end(), word.begin(), word.end());
+    return true;
+}
+inline std::string FirstWord(const char* prefix) {
+    const std::string text = prefix;
+    return text.substr(0, text.find(' '));
+}
+// `line` is `first` alone or `first` and single-space separated words.
+inline bool Encode(const std::string& first, const std::string& line, std::size_t maxText, Bytes& out) {
+    out.clear();
+    if (line.size() > maxText || line.compare(0, first.size(), first) != 0) return false;
+    std::size_t at = first.size();
+    while (at < line.size()) {
+        if (line[at] != ' ') return false;
+        std::size_t end = line.find(' ', ++at);
+        if (end == std::string::npos) end = line.size();
+        if (!EncodeWord(line.substr(at, end - at), out)) return false;
+        at = end;
+    }
+    return out.size() <= MaxFieldBytes;
+}
+// Everything here comes from the other end: every length is checked, and a field can never add a space.
+inline bool Decode(const std::string& first, const Bytes& in, std::size_t maxText, std::string& line) {
+    line.clear();
+    if (in.size() > MaxFieldBytes) return false;
+    std::string out = first;
+    std::size_t at = 0;
+    while (at < in.size()) {
+        const std::uint8_t type = in[at++];
+        out += ' ';
+        if (type == FieldWord) {
+            if (at >= in.size() || in[at] >= WordCount) return false;
+            out += Words[in[at++]];
+        } else if (type == FieldNumber || type == FieldNegative) {
+            std::uint64_t value = 0;
+            unsigned shift = 0;
+            for (;;) {
+                if (at >= in.size() || shift > 56) return false;
+                const std::uint8_t byte = in[at++];
+                value |= static_cast<std::uint64_t>(byte & 0x7F) << shift;
+                if (!(byte & 0x80)) break;
+                shift += 7;
+            }
+            if (type == FieldNegative) out += '-';
+            out += std::to_string(value);
+        } else if (type == FieldId) {
+            if (in.size() - at < 16) return false;
+            for (std::size_t i = 0; i < 16; ++i) {
+                if (i == 4 || i == 6 || i == 8 || i == 10) out += '-';
+                AppendHex(out, in[at++]);
+            }
+        } else if (type == FieldRaw || type == FieldText) {
+            if (at >= in.size()) return false;
+            const std::size_t length = in[at++];
+            if (!length || in.size() - at < length) return false;
+            for (std::size_t i = 0; i < length; ++i) {
+                const std::uint8_t byte = in[at++];
+                if (type == FieldRaw) AppendHex(out, byte);
+                else if (byte >= 0x21 && byte <= 0x7E) out += static_cast<char>(byte);
+                else return false;
+            }
+        } else return false;
+        if (out.size() > maxText) return false;
+    }
+    line = std::move(out);
+    return true;
+}
+} // namespace detail
+
+// A command or reply line of `f` as a payload, and back. False: not representable or malformed.
+inline bool EncodeCommand(const LineFeature& f, const std::string& command, Bytes& payload) {
+    return IsCommandOf(f, command) && detail::Encode(detail::FirstWord(f.command), command, MaxCommandBytes, payload);
+}
+inline bool DecodeCommand(const LineFeature& f, const Bytes& payload, std::string& command) {
+    return detail::Decode(detail::FirstWord(f.command), payload, MaxCommandBytes, command) && IsCommandOf(f, command);
+}
+inline bool IsReplyOf(const LineFeature& f, const std::string& line) {
+    const std::string prefix = f.reply;
+    return !prefix.empty() && line.compare(0, prefix.size(), prefix) == 0;
+}
+inline bool EncodeReply(const LineFeature& f, const std::string& line, Bytes& payload) {
+    return IsReplyOf(f, line) && detail::Encode(detail::FirstWord(f.reply), line, MaxLineBytes, payload);
+}
+inline bool DecodeReply(const LineFeature& f, const Bytes& payload, std::string& line) {
+    return !std::string(f.reply).empty() && detail::Decode(detail::FirstWord(f.reply), payload, MaxLineBytes, line) &&
+           IsReplyOf(f, line);
 }
 
 } // namespace FeatureWire
