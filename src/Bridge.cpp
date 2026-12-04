@@ -7,6 +7,7 @@
 #include "Inspect/InspectClient.h"
 #include "BossCheck/BossCheckClient.h"
 #include "QuestBoard/QuestBoardClient.h"
+#include "QuestBoard/QuestPassClient.h"
 #include "CostumeEffect/CostumeClient.h"
 #include "EventManager/EventInviteStore.h"
 #include "detours.h"
@@ -232,7 +233,9 @@ void __fastcall Ingress(void* self,void*,unsigned mode,void* text,void* name,uns
             (s==DropBuffWire::Source.size() && std::memcmp(source,DropBuffWire::Source.data(),s)==0 &&
              n>=DropBuffWire::Prefix.size() && std::memcmp(message,DropBuffWire::Prefix.data(),DropBuffWire::Prefix.size())==0))) {
             std::lock_guard<std::mutex> guard(queueMutex);
-            try {if(incoming.size()<32) incoming.emplace_back(message,n);} catch(...) {}
+            // A Quest Pass answer is one line per reward (up to 200), all in one server tick.
+            const std::size_t room=std::memcmp(message,"QST1 ",5)==0?256:32;
+            try {if(incoming.size()<room) incoming.emplace_back(message,n);} catch(...) {}
             return;
         }
     }
@@ -325,7 +328,7 @@ void Pump() {
 void Disconnect(AhkWindow& window,EventShopWindow* shop,DropBuffHud* hud) {
     if(shop) shop->ResetSession();
     if(hud) hud->Reset();
-    CollectionBookClient::Shared().Reset();bookRequested=false;InspectClient::Shared().Reset();BossCheckClient::Shared().Reset();QuestBoardClient::Shared().Reset();questRequested=false;CostumeClient::Shared().Reset();costumeRequested=false;
+    CollectionBookClient::Shared().Reset();bookRequested=false;InspectClient::Shared().Reset();BossCheckClient::Shared().Reset();QuestBoardClient::Shared().Reset();QuestPassClient::Shared().Reset();questRequested=false;CostumeClient::Shared().Reset();costumeRequested=false;
     shopRequested=false;
     window.ResetSession();prefixReady=false;openRequested=false;sessionResetRequested=false;
     connection=nullptr;character=0;gameThread=0;
@@ -346,7 +349,7 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
         else if(reply.compare(0,5,"CBK1 ")==0) CollectionBookClient::Shared().Receive(reply);
         else if(reply.compare(0,5,"INS1 ")==0) InspectClient::Shared().Receive(reply);
         else if(reply.compare(0,5,"BOS1 ")==0) BossCheckClient::Shared().Receive(reply);
-        else if(reply.compare(0,5,"QST1 ")==0) QuestBoardClient::Shared().Receive(reply);
+        else if(reply.compare(0,5,"QST1 ")==0) {QuestBoardClient::Shared().Receive(reply);QuestPassClient::Shared().Receive(reply);}
         else if(reply.compare(0,5,"COS1 ")==0) CostumeClient::Shared().Receive(reply,GetTickCount64());
         else if(reply.compare(0,DropBuffWire::Prefix.size(),DropBuffWire::Prefix)==0) {if(hud) hud->Receive(reply);}
         else window.Receive(reply);
@@ -373,6 +376,9 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
         auto& quests=QuestBoardClient::Shared();
         quests.Tick(GetTickCount64());
         for(auto& command:quests.TakeCommands()) commands.push_back(std::move(command));
+        auto& pass=QuestPassClient::Shared();
+        pass.Tick(GetTickCount64());
+        for(auto& command:pass.TakeCommands()) commands.push_back(std::move(command));
         for(auto& command:EventManager::Invites().TakeCommands()) commands.push_back(std::move(command));
         auto& book=CollectionBookClient::Shared();
         book.Tick(GetTickCount64());

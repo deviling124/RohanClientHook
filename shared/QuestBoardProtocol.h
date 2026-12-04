@@ -17,10 +17,22 @@
 //   QST1 done <nonce> <rows>                                           ends an answer
 //   QST1 err <nonce> <code>                                            1 off, 3 too many requests, 4 bad request, 5 unavailable
 //   QST1 prog <period 1|2> <progress> <count> <hex name>               unasked: a kill quest moved; shown in the native kill line
+//
+// Quest Pass. A client that never sends these gets none of the answers.
+//   .qst1 pass <nonce>                                                  season, progress and rewards
+//   .qst1 claim <nonce> <season> <level> <track 0|1>                    one reward
+//   .qst1 all <nonce> <season>                                          every reward that can be claimed
+//   .qst1 buy <nonce> <season> <price shown>                            premium track, paid in event points
+//   QST1 pass <nonce> <season> <seconds left> <max level> <exp per level> <exp> <premium 0|1> <premium cost> <hex name>
+//   QST1 rw <nonce> <level> <track> <item type> <quantity> <points> <claimed 0|1> <hex name>
+//   QST1 pend <nonce> <rewards>                                         ends a pass answer
+//   QST1 act <nonce> <kind 1 claim|2 all|3 buy> <result> <delivered>    result = the SQL procedure's code
+//   QST1 err <nonce> 6                                                  no season is running
 namespace QuestWire {
 inline constexpr std::size_t MaxReply = 160, MaxName = 48, MaxRows = 20;
 inline constexpr unsigned long long MinListGapMs = 2000;
-inline constexpr int ErrOff = 1, ErrBusy = 3, ErrBad = 4, ErrUnavailable = 5;
+inline constexpr int ErrOff = 1, ErrBusy = 3, ErrBad = 4, ErrUnavailable = 5, ErrNoSeason = 6;
+inline constexpr std::size_t MaxRewards = 200;
 inline constexpr int MaxNumber = 9999999;
 
 inline std::vector<std::string_view> Words(std::string_view text) {
@@ -107,6 +119,52 @@ inline bool ParseProgress(std::string_view text, Progress& out) {
         p.count > MaxNumber || !Unhex(w[5], p.name)) return false;
     out = std::move(p);
     return true;
+}
+
+enum class PassKind : int { State = 0, Claim = 1, ClaimAll = 2, Buy = 3 };
+struct PassRequest {
+    PassKind kind = PassKind::State;
+    std::uint32_t nonce = 0;
+    int season = 0, level = 0, track = 0, price = 0;
+};
+inline bool ParsePassRequest(std::string_view text, PassRequest& out) {
+    if (text.size() > 80) return false;
+    const auto w = Words(text);
+    PassRequest r;
+    if (w.size() < 3 || w[0] != ".qst1" || !Number(w[2], r.nonce) || r.nonce == 0) return false;
+    const auto positive = [&](std::size_t i, int& value) { return Number(w[i], value) && value > 0; };
+    if (w[1] == "pass" && w.size() == 3) r.kind = PassKind::State;
+    else if (w[1] == "claim" && w.size() == 6 && positive(3, r.season) && positive(4, r.level) && r.level <= 100 &&
+             Number(w[5], r.track) && (r.track == 0 || r.track == 1)) r.kind = PassKind::Claim;
+    else if (w[1] == "all" && w.size() == 4 && positive(3, r.season)) r.kind = PassKind::ClaimAll;
+    else if (w[1] == "buy" && w.size() == 5 && positive(3, r.season) && positive(4, r.price)) r.kind = PassKind::Buy;
+    else return false;
+    out = r;
+    return true;
+}
+struct Season {
+    int id = 0, secondsLeft = 0, maxLevel = 0, expPerLevel = 1, exp = 0, premium = 0, cost = 0;
+    std::string name;
+};
+struct Reward {
+    int level = 0, track = 0, itemType = 0, quantity = 0, points = 0, claimed = 0;
+    std::string name;
+};
+inline std::string BuildPass(std::uint32_t nonce, const Season& s) {
+    std::string line = "QST1 pass " + std::to_string(nonce);
+    for (int v : {s.id, s.secondsLeft, s.maxLevel, s.expPerLevel, s.exp, s.premium, s.cost})
+        line += " " + std::to_string(v < 0 ? 0 : v);
+    return line + " " + Hex(CleanName(s.name));
+}
+inline std::string BuildReward(std::uint32_t nonce, const Reward& r) {
+    std::string line = "QST1 rw " + std::to_string(nonce);
+    for (int v : {r.level, r.track, r.itemType, r.quantity, r.points, r.claimed}) line += " " + std::to_string(v < 0 ? 0 : v);
+    return line + " " + Hex(CleanName(r.name));
+}
+inline std::string BuildPassEnd(std::uint32_t nonce, int rewards) { return "QST1 pend " + std::to_string(nonce) + " " + std::to_string(rewards); }
+inline std::string BuildAction(std::uint32_t nonce, PassKind kind, int result, int delivered) {
+    return "QST1 act " + std::to_string(nonce) + " " + std::to_string(static_cast<int>(kind)) + " " +
+           std::to_string(Clamp(result)) + " " + std::to_string(Clamp(delivered));
 }
 
 struct Row {

@@ -328,6 +328,11 @@ volatile LONG bossDot[BossDotRows]{};
 // Quest Board status dots: 0x70E0 + row (DOT_BASE in tools/make_questboard_layout.py in the server repo), the same two pictures.
 constexpr int QuestDotIds = 0x70E0;
 volatile LONG questDot[BossDotRows]{};
+// Quest Pass window: reserved ids and texture ids of tools/make_questpass_layout.py in the server repo.
+constexpr int PassIconIds = 0x7800, PassBarIds = 0x7820, PassRowIds = 0x7840, PassGlowIds = 0x7860;
+constexpr int PassSlots = 18, PassBarParts = 30, PassRows = 7;
+constexpr int PassRowTex = 0x7610, PassRowDoneTex = 0x7611, PassBarTex = 0x7612, PassGlowTex = 0x7613;
+volatile LONG passIcon[PassSlots]{}, passGlow[PassSlots]{}, passBar[PassBarParts]{}, passRow[PassRows]{};
 constexpr int CostumeIconId = 0x70D0;     // ICON_ID in tools/make_costume_effect_layout.py
 volatile LONG costumeIcon = 0;            // item type shown in the Costume Effect window, 0 = none
 // Button hover glow: 0x7050 + key (fill) and 0x7070 + key (border) resolve to the glow textures only for the hovered button.
@@ -407,6 +412,23 @@ void __fastcall DetourImageResolve(void* self, void* edx, std::uint32_t* out, in
         const LONG state = questDot[id - QuestDotIds];
         if (state == 1 || state == 2) originalResolve(self, out, state == 1 ? BossDotAliveImage : BossDotDeadImage);
         else out[0] = out[1] = 0xFFFFFFFFu;
+        return;
+    }
+    if (id >= PassIconIds && id < PassIconIds + PassSlots) {
+        std::uint32_t handle[2]{};
+        const unsigned type = static_cast<unsigned>(passIcon[id - PassIconIds]);
+        if (type && LookupItemHandle(type, handle)) { out[0] = handle[0]; out[1] = handle[1]; }
+        else out[0] = out[1] = 0xFFFFFFFFu;
+        return;
+    }
+    if ((id >= PassBarIds && id < PassBarIds + PassBarParts) || (id >= PassRowIds && id < PassRowIds + PassRows) ||
+        (id >= PassGlowIds && id < PassGlowIds + PassSlots)) {
+        int texture = 0;
+        if (id < PassRowIds) texture = passBar[id - PassBarIds] ? PassBarTex : 0;
+        else if (id < PassGlowIds) texture = passRow[id - PassRowIds] == 2 ? PassRowDoneTex : passRow[id - PassRowIds] ? PassRowTex : 0;
+        else texture = passGlow[id - PassGlowIds] ? PassGlowTex : 0;
+        out[0] = out[1] = 0xFFFFFFFFu;
+        if (texture) originalResolve(self, out, texture);
         return;
     }
     if (id == CostumeIconId) {
@@ -1286,6 +1308,17 @@ void SetBossDot(int row, int state) {
 void SetQuestDot(int row, int state) {
     if (row >= 0 && row < BossDotRows) questDot[row] = state;
 }
+void SetPassSlot(int slot, unsigned itemType, bool claimable) {
+    if (slot < 0 || slot >= PassSlots) return;
+    passIcon[slot] = static_cast<LONG>(itemType);
+    passGlow[slot] = claimable ? 1 : 0;
+}
+void SetPassBar(int part, bool filled) {
+    if (part >= 0 && part < PassBarParts) passBar[part] = filled ? 1 : 0;
+}
+void SetPassRow(int row, int state) {
+    if (row >= 0 && row < PassRows) passRow[row] = state;
+}
 void SetInspectPage(int page) { inspectPage = page == 2 ? 2 : 1; }
 
 void Frame() {
@@ -1313,7 +1346,8 @@ LONG Attach() {
     inspectLayout = GetFileAttributesW(L"Bitmaps\\Interface4\\UI\\inspect_character.ui") != INVALID_FILE_ATTRIBUTES;
     const bool bossLayout = GetFileAttributesW(L"Bitmaps\\Interface4\\UI\\boss_check.ui") != INVALID_FILE_ATTRIBUTES;   // its status dots
     const bool costumeLayout = GetFileAttributesW(L"Bitmaps\\Interface4\\UI\\costume_effect.ui") != INVALID_FILE_ATTRIBUTES;
-    if (!diagnostics && !prototypeEnabled && !inspectLayout && !bossLayout && !costumeLayout) return NO_ERROR;
+    const bool passLayout = GetFileAttributesW(L"Bitmaps\\Interface4\\UI\\quest_pass.ui") != INVALID_FILE_ATTRIBUTES;
+    if (!diagnostics && !prototypeEnabled && !inspectLayout && !bossLayout && !costumeLayout && !passLayout) return NO_ERROR;
     if (prototypeEnabled) {
         if (legacy) ReadPrototypeName();
         else std::snprintf(prototypePath, sizeof prototypePath, "\\Bitmaps\\Interface4\\UI\\collection_book.ui");
@@ -1353,7 +1387,7 @@ LONG Attach() {
     }
     if (result == NO_ERROR && prototypeEnabled && DispatchMatches())
         result = DetourAttach(reinterpret_cast<PVOID*>(&originalDispatch), reinterpret_cast<PVOID>(DetourDispatch));
-    if (result == NO_ERROR && (prototypeEnabled || inspectLayout || bossLayout || costumeLayout) && ResolveMatches())
+    if (result == NO_ERROR && (prototypeEnabled || inspectLayout || bossLayout || costumeLayout || passLayout) && ResolveMatches())
         result = DetourAttach(reinterpret_cast<PVOID*>(&originalResolve), reinterpret_cast<PVOID>(DetourImageResolve));
     if (result == NO_ERROR && diagnostics && logFile != INVALID_HANDLE_VALUE) {
         HANDLE thread = CreateThread(nullptr, 0, WindowDumpThread, nullptr, 0, nullptr);
