@@ -407,6 +407,7 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=AutotradeLogin::Attach();
     if(result==NO_ERROR) result=KioskSearch::Attach();
     if(result==NO_ERROR) result=PriceInput::Attach();
+    ClientGuard::SetLogger(Log);
     if(result==NO_ERROR) result=ClientGuard::Attach();
     if(result==NO_ERROR) result=UiTrace::Attach();
     if(result==NO_ERROR) result=StatusTrace::Attach();

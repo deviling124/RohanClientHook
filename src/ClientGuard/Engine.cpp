@@ -59,6 +59,7 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
                     fresh->phase = Phase::HelloSent;
                     fresh->deviceWanted = (body[DeviceIdWire::RequestOffset] & DeviceIdWire::RequestBit) != 0;
                     sends.push_back({OpcodeClientHello, std::move(hello), Need::Hello});
+                    Say("channel: offer received, sending the client hello");
                 } else {
                     fresh->phase = Phase::Failed;
                     result = Inbound::Fail;
@@ -84,6 +85,7 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
                         c.phase = Phase::Keyed;
                         sends.push_back({OpcodeChannelReady, {}, Need::Critical});
                         sendDevice = c.deviceWanted;
+                        Say("channel: server hello accepted");
                         result = Inbound::Consume;
                     } else {
                         c.phase = Phase::Failed;
@@ -105,11 +107,13 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
                     const Status s = c.session.Open(opcode, body, n, replacement);
                     if (s == Status::Ok) {
                         result = Inbound::Replace;
+                        ++c.opened;
                     } else {
                         c.phase = Phase::Failed;
                         result = Inbound::Fail;
-                        char text[96];
-                        std::snprintf(text, sizeof text, "channel: inbound frame rejected (%s)", StatusName(s));
+                        char text[160];
+                        std::snprintf(text, sizeof text, "channel: inbound frame rejected (%s) opcode 0x%04X length %u, %u opened before it", StatusName(s),
+                                      static_cast<unsigned>(opcode), static_cast<unsigned>(n), c.opened);
                         Say(text);
                     }
                 }
