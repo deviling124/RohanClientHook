@@ -70,7 +70,7 @@ int __fastcall FakeOnRecvBytes(void* conn, void*, void* ring, int) {
 }
 
 void Reset(Mode mode, std::vector<PublicKey> pinned) {
-    fromServer.clear(); toServer.clear(); delivered.clear();
+    fromServer.clear(); toServer.clear(); delivered.clear(); failSendLocked = false;
     lastRecvResult = 0; failSendLocked = false; sendLockedCalls = 0;
     ClientGuard::Test::Reset();
     ClientGuard::Test::Install(mode, std::move(pinned),
@@ -340,6 +340,30 @@ void FingerprintAndAttach() {
 }
 } // namespace
 
+// Feature packets through the detour layer, with the encrypted channel off.
+void FeatureLayer() {
+    ClientGuard::Test::Reset();
+    fromServer.clear(); toServer.clear(); delivered.clear(); failSendLocked = false;
+    ClientGuard::Test::Install(Mode::Disabled, {},
+        reinterpret_cast<ClientGuard::ReadFrameFn>(FakeReadFrame), reinterpret_cast<ClientGuard::PushSendFn>(FakePushSend),
+        reinterpret_cast<ClientGuard::SendLockedFn>(FakeSendLocked), reinterpret_cast<ClientGuard::OnRecvBytesFn>(FakeOnRecvBytes));
+    ClientGuard::Test::EnableFeatures(true);
+    Bytes key(FeatureWire::KeyFrameBytes, 0);
+    for (std::size_t i = 0; i < FeatureWire::MarkerBytes; ++i) key[FeatureWire::MarkerOffset + i] = FeatureWire::Marker[i];
+    fromServer.push_back({FeatureWire::KeyFrameOpcode, key});
+    Receive(ConnA);
+    Check(delivered.size() == 1, "the key frame still reaches the game");
+    FeaturePackets::Shared().Tick(true, FeaturePackets::ChannelActive());
+    Check(toServer.size() == 1 && toServer[0].opcode == FeatureWire::RequestOpcode, "hello sent");
+    fromServer.push_back({FeatureWire::ReplyOpcode, FeatureWire::Build({0, 1, FeatureWire::Welcome, 1},
+        FeatureWire::BuildFeatures({{FeatureWire::BossCheck, 1}}))});
+    fromServer.push_back({0x1111, Bytes{1}});
+    Receive(ConnA);
+    Check(delivered.size() == 2 && delivered[1].opcode == 0x1111, "the reply is consumed, the game frame is not");
+    Check(FeaturePackets::Shared().Supports(FeatureWire::BossCheck), "feature agreed");
+    ClientGuard::Test::Reset();
+}
+
 int main() {
     DisabledPassesEverything();
     StockServerIsLeftAlone();
@@ -350,6 +374,7 @@ int main() {
     ReconnectAndIndependence();
     HelloSendFailureFallsBack();
     FingerprintAndAttach();
+    FeatureLayer();
     std::printf("ClientGuard tests passed (%d checks)\n", checks);
     return 0;
 }

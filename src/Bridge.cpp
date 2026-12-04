@@ -6,6 +6,7 @@
 #include "CollectionBook/CollectionBookClient.h"
 #include "Inspect/InspectClient.h"
 #include "BossCheck/BossCheckClient.h"
+#include "FeaturePackets/BossAdapter.h"
 #include "QuestBoard/QuestBoardClient.h"
 #include "QuestBoard/QuestPassClient.h"
 #include "CostumeEffect/CostumeClient.h"
@@ -313,6 +314,8 @@ void Pump() {
            (command.compare(0,8,".ahkui1 ")!=0 && command.compare(0,6,".eps1 ")!=0 && command.compare(0,6,".cbk1 ")!=0 &&
             command.compare(0,6,".ins1 ")!=0 && command.compare(0,6,".bos1 ")!=0 && command.compare(0,6,".cos1 ")!=0 && command.compare(0,6,".qst1 ")!=0 &&
             command.compare(0,EventManagerWire::JoinPrefix.size(),EventManagerWire::JoinPrefix)!=0 && command!=DropBuffWire::PollCommand)) continue;
+        // A packet when the server agreed to it, otherwise the chat command as before.
+        if(FeaturePackets::Shared().SendLine(command)) continue;
         std::array<unsigned char,181> body{};
         std::memcpy(body.data(),prefix.data(),21);
         const short length=static_cast<short>(command.size());
@@ -342,8 +345,21 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
     if(openRequested.exchange(false)) {if(shop) shop->Close();window.Open();}
     if(shopRequested.exchange(false) && shop) shop->Open();
     if((window.Visible() || (shop && shop->Visible()) || prefixReady.load()) && !SessionMatches()) Disconnect(window,shop,hud);
+    {
+        void* current=nullptr;unsigned id=0;
+        FeaturePackets::Shared().Tick(Current(current,id),FeaturePackets::ChannelActive());
+    }
     std::deque<std::string> replies;
     {std::lock_guard<std::mutex> guard(queueMutex);replies.swap(incoming);}
+    // Replies that came as packets join the lines that came as chat.
+    for(const auto& message:FeaturePackets::Shared().Take()) {
+        if(message.header.feature==FeatureWire::BossCheck) {
+            for(auto& line:FeaturePackets::BossLines(message)) replies.push_back(std::move(line));
+        } else {
+            auto line=FeaturePackets::Link::ReplyLine(message);
+            if(!line.empty()) replies.push_back(std::move(line));
+        }
+    }
     for(const auto& reply:replies) {
         if(reply.compare(0,5,"EPS1 ")==0) {if(shop) shop->Receive(reply);}
         else if(reply.compare(0,5,"CBK1 ")==0) CollectionBookClient::Shared().Receive(reply);
@@ -372,7 +388,9 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
         for(auto& command:inspect.TakeCommands()) commands.push_back(std::move(command));
         auto& boss=BossCheckClient::Shared();
         boss.Tick(GetTickCount64());
-        for(auto& command:boss.TakeCommands()) commands.push_back(std::move(command));
+        // A packet when the server agreed to it, otherwise the chat command as before.
+        for(auto& command:boss.TakeCommands())
+            if(!FeaturePackets::SendBoss(FeaturePackets::Shared(),command)) commands.push_back(std::move(command));
         auto& quests=QuestBoardClient::Shared();
         quests.Tick(GetTickCount64());
         for(auto& command:quests.TakeCommands()) commands.push_back(std::move(command));

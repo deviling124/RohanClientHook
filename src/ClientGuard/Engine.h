@@ -65,6 +65,7 @@ private:
         NovaChannel::Session session;
         Phase phase = Phase::Idle;
         bool deviceWanted = false; // the server asked for the Unique ID in its offer
+        unsigned opened = 0;       // sealed inbound frames accepted, for the rejection log line
     };
     // Critical: the connection fails without it. Hello: the channel is abandoned. Optional: just skipped.
     enum class Need { Critical, Hello, Optional };

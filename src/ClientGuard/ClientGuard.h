@@ -9,6 +9,8 @@ bool MatchesReference(const unsigned char* base) noexcept;
 // Called inside the caller's Detours transaction. Installs nothing (and returns NO_ERROR)
 // unless novaclient.ini has [client_guard] mode=audit|enforce and a server key is pinned.
 LONG Attach();
+// Where the channel's one-line messages go (no keys or payloads). Optional.
+void SetLogger(void (*write)(const char*));
 // One short line describing what Attach decided, for the DLL log.
 const char* StatusText();
 }

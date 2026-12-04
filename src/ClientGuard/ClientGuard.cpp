@@ -13,6 +13,7 @@
 #include "DeviceId.h"
 #include "Engine.h"
 #include "PinnedKeys.h"
+#include "../FeaturePackets/Link.h"
 #include "detours.h"
 #include <cstdio>
 #include <cstring>
@@ -44,7 +45,9 @@ SendLockedFn originalSendLocked = reinterpret_cast<SendLockedFn>(SendLockedAddre
 OnRecvBytesFn originalOnRecvBytes = reinterpret_cast<OnRecvBytesFn>(OnRecvBytesAddress);
 
 std::unique_ptr<Engine> engine;
+void (*logger)(const char*) = nullptr;
 thread_local void* currentConnection = nullptr;
+bool features = false; // novaclient.ini [feature_packets] enabled=1
 char statusText[160] = "client guard: not initialized";
 
 // PushSend results: 2, 3 and 4 mean the frame was queued or posted. 0 is "not connected",
@@ -67,13 +70,27 @@ int __fastcall ReadFrameHook(void* ring, void*, Frame* out) {
         out->length = maxLength;
         const int result = originalReadFrame(ring, out);
         if (result != 0 || !engine || !currentConnection) return result;
+        // Remember the offer before the engine looks at the frame.
+        const bool keyFrame = features && out->opcode == FeatureWire::KeyFrameOpcode && out->length == FeatureWire::KeyFrameBytes;
+        if (keyFrame)
+            FeaturePackets::Shared().KeyFrame(currentConnection, out->body, out->length,
+                engine->mode() != Mode::Disabled && std::memcmp(out->body + FeatureWire::ChannelOfferOffset,
+                    NovaChannel::OfferMagic.data(), NovaChannel::OfferMagic.size()) == 0);
         NovaChannel::Bytes replacement;
         switch (engine->OnInbound(currentConnection, out->opcode, out->body, out->length, replacement)) {
         case Engine::Inbound::Pass:
+            if (features && out->opcode == FeatureWire::ReplyOpcode) {
+                FeaturePackets::Shared().Receive(currentConnection, out->body, out->length);
+                continue; // ours: the game never sees it
+            }
             return 0;
         case Engine::Inbound::Consume:
             continue; // our own handshake frame: read the next one
         case Engine::Inbound::Replace:
+            if (features && out->opcode == FeatureWire::ReplyOpcode) {
+                FeaturePackets::Shared().Receive(currentConnection, replacement.data(), replacement.size());
+                continue;
+            }
             if (!replacement.empty()) std::memcpy(out->body, replacement.data(), replacement.size());
             out->length = static_cast<std::uint16_t>(replacement.size());
             return 0;
@@ -117,10 +134,29 @@ void Configure(Mode mode, std::vector<NovaChannel::PublicKey> pinned) {
             Frame frame{opcode, static_cast<std::uint16_t>(n), const_cast<std::uint8_t*>(body)};
             return Queued(originalSendLocked(conn, &frame));
         },
-        [](const char* text) { OutputDebugStringA(text); OutputDebugStringA("\r\n"); });
+        [](const char* text) {
+            OutputDebugStringA(text);
+            OutputDebugStringA("\r\n");
+            if (logger) logger(text); // novaclient.log, so a dropped connection can be explained
+        });
 }
 
-Mode ReadConfiguredMode() {
+// The game thread's send. The connection pointer was seen on the worker thread, so a fault is contained.
+bool SendOwnFrame(void* conn, std::uint16_t opcode, const std::uint8_t* body, std::size_t n) {
+    Frame frame{opcode, static_cast<std::uint16_t>(n), const_cast<std::uint8_t*>(body)};
+    __try { return Queued(originalSendLocked(conn, &frame)); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void ConfigureFeatures(bool enabled) {
+    features = enabled;
+    FeaturePackets::Shared().Reset();
+    FeaturePackets::Shared().SetLogger([](const char* text) { if (logger) logger(text); });
+    FeaturePackets::Shared().SetSender(enabled ? FeaturePackets::Link::SendFn(SendOwnFrame) : nullptr);
+    FeaturePackets::ChannelActive() = [](void* conn) { return engine && engine->Active(conn); };
+}
+
+Mode ReadConfiguredMode(bool& featurePackets) {
+    featurePackets = false;
     HMODULE self = nullptr;
     wchar_t path[MAX_PATH]{};
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -129,6 +165,7 @@ Mode ReadConfiguredMode() {
     wchar_t* separator = wcsrchr(path, L'\\');
     if (!separator || static_cast<std::size_t>(separator - path) + 16 >= MAX_PATH) return Mode::Disabled;
     wcscpy_s(separator + 1, MAX_PATH - (separator + 1 - path), L"novaclient.ini");
+    featurePackets = GetPrivateProfileIntW(L"feature_packets", L"enabled", 0, path) == 1;
     wchar_t value[16]{};
     GetPrivateProfileStringW(L"client_guard", L"mode", L"disabled", value, 16, path);
     char narrow[16]{};
@@ -136,6 +173,8 @@ Mode ReadConfiguredMode() {
     return ParseMode(narrow);
 }
 } // namespace
+
+void SetLogger(void (*write)(const char*)) { logger = write; }
 
 bool MatchesReference(const unsigned char* base) noexcept {
     static constexpr unsigned char readFrame[] = {0x83, 0xec, 0x08, 0x8b, 0xc1, 0x53, 0x8b, 0x58, 0x18, 0x83, 0xfb, 0x04};
@@ -155,22 +194,28 @@ bool MatchesReference(const unsigned char* base) noexcept {
 const char* StatusText() { return statusText; }
 
 LONG Attach() {
-    const Mode mode = ReadConfiguredMode();
-    if (mode == Mode::Disabled) {
+    bool featurePackets = false;
+    Mode mode = ReadConfiguredMode(featurePackets);
+    if (mode == Mode::Disabled && !featurePackets) {
         std::snprintf(statusText, sizeof statusText, "client guard: disabled (no hooks installed)");
         return NO_ERROR;
     }
-    if (PinnedKeyCount == 0) {
-        std::snprintf(statusText, sizeof statusText,
-                      "client guard: mode=%s requested but no server key is pinned; disabled", ModeName(mode));
-        return NO_ERROR;
+    if (mode != Mode::Disabled && PinnedKeyCount == 0) {
+        if (!featurePackets) {
+            std::snprintf(statusText, sizeof statusText,
+                          "client guard: mode=%s requested but no server key is pinned; disabled", ModeName(mode));
+            return NO_ERROR;
+        }
+        mode = Mode::Disabled; // the hooks are still needed for the feature packets
     }
     std::vector<NovaChannel::PublicKey> pinned(PinnedKeys, PinnedKeys + PinnedKeyCount);
     Configure(mode, std::move(pinned));
+    ConfigureFeatures(featurePackets);
     LONG result = DetourAttach(&reinterpret_cast<PVOID&>(originalOnRecvBytes), reinterpret_cast<PVOID>(OnRecvBytesHook));
     if (result == NO_ERROR) result = DetourAttach(&reinterpret_cast<PVOID&>(originalReadFrame), reinterpret_cast<PVOID>(ReadFrameHook));
     if (result == NO_ERROR) result = DetourAttach(&reinterpret_cast<PVOID&>(originalPushSend), reinterpret_cast<PVOID>(PushSendHook));
-    std::snprintf(statusText, sizeof statusText, "client guard: mode=%s, %s", ModeName(mode),
+    std::snprintf(statusText, sizeof statusText, "client guard: mode=%s, feature packets %s, %s", ModeName(mode),
+                  featurePackets ? "on" : "off",
                   result == NO_ERROR ? "hooks attached" : "hook attach failed");
     return result;
 }
@@ -185,7 +230,8 @@ void Install(Mode mode, std::vector<NovaChannel::PublicKey> pinned, ReadFrameFn 
     originalOnRecvBytes = recv;
     Configure(mode, std::move(pinned));
 }
-void Reset() { engine.reset(); currentConnection = nullptr; }
+void EnableFeatures(bool enabled) { ConfigureFeatures(enabled); }
+void Reset() { ConfigureFeatures(false); engine.reset(); currentConnection = nullptr; }
 int Recv(void* conn, void* ctx, int bytes) { return OnRecvBytesHook(conn, nullptr, ctx, bytes); }
 int Read(void* ring, Frame* out) { return ReadFrameHook(ring, nullptr, out); }
 int Push(void* conn, Frame* in) { return PushSendHook(conn, nullptr, in); }
