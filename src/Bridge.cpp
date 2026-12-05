@@ -7,6 +7,7 @@
 #include "Inspect/InspectClient.h"
 #include "BossCheck/BossCheckClient.h"
 #include "FeaturePackets/BossAdapter.h"
+#include "ItemTooltip/TierStore.h"
 #include "QuestBoard/QuestBoardClient.h"
 #include "QuestBoard/QuestPassClient.h"
 #include "CostumeEffect/CostumeClient.h"
@@ -348,6 +349,10 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
     {
         void* current=nullptr;unsigned id=0;
         FeaturePackets::Shared().Tick(Current(current,id),FeaturePackets::ChannelActive());
+        // Weapon tier bonus table: asked from the server once per connection, for the tier bonus window.
+        if(!FeaturePackets::Shared().Supports(FeatureWire::TierTable)) TierPanel::Table().Reset();
+        else if(Current(current,id) && TierPanel::Table().Wanted(GetTickCount64()))
+            FeaturePackets::Shared().Send({FeatureWire::TierTable,TierWire::Version,TierWire::Request,1},{});
     }
     std::deque<std::string> replies;
     {std::lock_guard<std::mutex> guard(queueMutex);replies.swap(incoming);}
@@ -355,6 +360,8 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
     for(const auto& message:FeaturePackets::Shared().Take()) {
         if(message.header.feature==FeatureWire::BossCheck) {
             for(auto& line:FeaturePackets::BossLines(message)) replies.push_back(std::move(line));
+        } else if(message.header.feature==FeatureWire::TierTable) {
+            if(message.header.version==TierWire::Version && message.header.message==TierWire::Table) TierPanel::Table().Accept(message.payload);
         } else {
             auto line=FeaturePackets::Link::ReplyLine(message);
             if(!line.empty()) replies.push_back(std::move(line));

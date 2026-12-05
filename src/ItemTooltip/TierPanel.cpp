@@ -1,21 +1,16 @@
 #include "TierPanel.h"
 #include "TierName.h"
-#include "WeaponTier.h"
+#include "TierStore.h"
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
-#include <fstream>
 #include <string>
 #include "detours.h"
 
 namespace TierPanel {
 namespace {
-static_assert(WeaponTier::kTierOption == TierName::kTierOption, "tier option numbers differ");
-
-WeaponTier::Table table;   // read once at start
-
 // What the last drawn detail window showed. The draw functions and Present run on the render thread.
-struct Shown { unsigned item; int tier; int x, y, width, height; void* source; ULONGLONG at; } shown{};
+struct Shown { unsigned item; int tier, refine; int x, y, width, height; void* source; ULONGLONG at; } shown{};
 
 // Offsets of an item detail window: the item comes either from a pointer or from a bag and slot.
 struct Layout { std::size_t flag, pointer; };
@@ -48,7 +43,10 @@ bool ReadWindow(void* window, const Layout& layout, Shown& out) noexcept {
         }
         if (!item) return false;
         out.item = Read<unsigned>(item, kItemType);
-        out.tier = reinterpret_cast<int(__thiscall*)(void*, int)>(0x00ACCDB0)(item, WeaponTier::kTierOption);
+        out.tier = reinterpret_cast<int(__thiscall*)(void*, int)>(0x00ACCDB0)(item, TierName::kTierOption);
+        // The enhancement level: option 0x55, else 0x4F (as the stock client reads it).
+        out.refine = reinterpret_cast<int(__thiscall*)(void*, int)>(0x00ACCDB0)(item, 0x55);
+        if (out.refine <= 0) out.refine = reinterpret_cast<int(__thiscall*)(void*, int)>(0x00ACCDB0)(item, 0x4F);
         out.x = Read<int>(window, kX);
         out.y = Read<int>(window, kY);
         out.width = Read<int>(window, kWidth);
@@ -69,18 +67,10 @@ bool ReadWindow(void* window, const Layout& layout, Shown& out) noexcept {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool Listed(unsigned item) {
-    for (int tier = 1; tier <= WeaponTier::kMaxTier; ++tier) {
-        const auto b = table.Find(item, tier);
-        if (b.pvpAttack || b.pveAttack || b.skillDamage || b.pvpDefense || b.pveDefense || b.skillDefense) return true;
-    }
-    return false;
-}
-
 void Note(void* window, const Layout& layout) {
     Shown now{};
     if (!OnScreen(window)) return;
-    if (!ReadWindow(window, layout, now) || !Listed(now.item)) return;
+    if (!ReadWindow(window, layout, now) || !Table().Listed(now.item)) return;
     now.at = GetTickCount64();
     shown = now;
 }
@@ -109,10 +99,11 @@ constexpr unsigned WindowId = 0x308;
 constexpr UINT_PTR TextVtable = 0x00C2EB54;
 constexpr const char* LayoutPath = "\\Bitmaps\\Interface4\\UI\\weapon_tier.ui";
 // All of these mirror tools/make_weapontier_layout.py.
-constexpr int Rows = 24, GreyId = 1100, LitId = 1200, FrameId = 1300, LineId = 1310;
-constexpr int Width = 180, MinHeight = 120, Corner = 32, RowTop = 24, RowPitch = 14;
-constexpr UINT_PTR ImageVtable = 0x00C2E5D4;
-using SetRectFn = void(__thiscall*)(void*, int, int, int, int);   // 0x4ED440: image control (x, y, width, height)
+constexpr int Rows = 48, GreyId = 1100, LitId = 1200, FrameId = 1300, LineId = 1310;
+constexpr int Width = 200, MinHeight = 2 * 32, Corner = 32, RowTop = 24, RowPitch = 14;
+// A layout image (type 1: the frame pieces and separators) is a plain sprite; 0xC2E5D4 is the button class.
+constexpr UINT_PTR SpriteVtable = 0x00C2E884;
+using SetRectFn = void(__thiscall*)(void*, int, int, int, int);   // 0x4ED440: sprite (x, y, width, height), as the stock frame
 using GameNewFn = void*(__cdecl*)(std::size_t);
 using PopupCtorFn = void*(__thiscall*)(void*, int, const char*);
 using PushBackFn = void(__thiscall*)(void*, void**);
@@ -126,10 +117,10 @@ void* window = nullptr;
 void* grey[Rows]{};
 void* lit[Rows]{};
 void* frame[9]{};
-void* separators[WeaponTier::kMaxTier]{};
-int lineRow[WeaponTier::kMaxTier]{};
+void* separators[TierWire::MaxTier]{};
+int lineRow[TierWire::MaxTier]{};
 int usedRows = 0;
-struct Placed { int x, y, height, rows[WeaponTier::kMaxTier]; } placed{};
+struct Placed { int x, y, height, rows[TierWire::MaxTier]; } placed{};
 std::string written[2][Rows];
 bool open = false;
 
@@ -146,7 +137,7 @@ int CollectTextControls(void* object) noexcept {
                 const UINT_PTR p = *reinterpret_cast<const UINT_PTR*>(e);
                 if (p <= 0x10000) continue;
                 const UINT_PTR type = *reinterpret_cast<const UINT_PTR*>(p);
-                if (type != TextVtable && type != ImageVtable) continue;
+                if (type != TextVtable && type != SpriteVtable) continue;
                 const int id = *reinterpret_cast<const int*>(p + 8);
                 void** slot = nullptr;
                 if (type == TextVtable) {
@@ -154,7 +145,7 @@ int CollectTextControls(void* object) noexcept {
                     else if (id >= LitId && id < LitId + Rows) slot = &lit[id - LitId];
                 } else {
                     if (id >= FrameId && id < FrameId + 9) slot = &frame[id - FrameId];
-                    else if (id >= LineId && id < LineId + WeaponTier::kMaxTier) slot = &separators[id - LineId];
+                    else if (id >= LineId && id < LineId + TierWire::MaxTier) slot = &separators[id - LineId];
                 }
                 if (slot && !*slot) { *slot = reinterpret_cast<void*>(p); ++found; }
             }
@@ -173,8 +164,9 @@ void SetRow(int colour, int row, const std::string& value) {
     SetControlText(control, value.c_str());
 }
 
-// Styled like the stock "Set Effect" box, centred: "Awakened:" (the tier's name) and below it one line per bonus. The item's tier lights up,
-// the others stay grey.
+// Styled like the stock "Set Effect" box, centred: "Awakened:" (the tier's name), its bonuses, then "[+5 Enhance]" and
+// the bonuses added there. Each tier lists only what it adds itself; what a higher tier carries over is shown by colour: the
+// tiers below the item's own light up completely, whatever its refine level, its own tier up to the refine level reached.
 void Fill() {
     int row = 0;
     const auto add = [&row](const std::string& text, bool current) {
@@ -183,20 +175,24 @@ void Fill() {
         SetRow(1, row, current ? text : std::string(" "));
         ++row;
     };
-    for (int tier = 1; tier <= WeaponTier::kMaxTier; ++tier) {
-        const auto b = table.Find(shown.item, tier);
-        const struct { const char* label; int value; } stats[] = {
-            {"PvP Atk", b.pvpAttack},  {"PvE Atk", b.pveAttack},  {"Skill Dmg", b.skillDamage},
-            {"PvP Def", b.pvpDefense}, {"PvE Def", b.pveDefense}, {"Skill Def", b.skillDefense}};
-        const bool current = shown.tier == tier;
+    for (int tier = 1; tier <= TierWire::MaxTier; ++tier) {
+        const auto levels = Table().Find(shown.item, tier);
+        const bool reached = shown.tier >= tier && shown.tier <= TierWire::MaxTier;
+        const bool completed = reached && shown.tier > tier;
         lineRow[tier - 1] = row;
         add(" ", false);   // the separator's row
-        add(std::string(TierName::Name(tier)) + ":", current);
-        for (const auto& stat : stats) {
-            if (!stat.value) continue;
-            char line[48];
-            std::snprintf(line, sizeof line, "%s : %d%%", stat.label, stat.value);
-            add(line, current);
+        add(std::string(TierName::Name(tier)) + ":", reached);
+        int headed = 0;
+        for (const auto& [key, bonuses] : levels) {
+            const auto [refine, each] = key;
+            const bool lit = completed || (reached && shown.refine >= refine);
+            if (refine && refine != headed) add("[+" + std::to_string(refine) + " Enhance]", lit);
+            headed = refine;
+            if (each) add("[Every +1]", lit);
+            // A completed tier counts its per level lines up to the maximum, as the server does.
+            const int times = each ? TierWire::EachCount(completed ? Table().MaxEnhance() : shown.refine, refine, Table().MaxEnhance()) : 1;
+            for (const auto& [stat, value] : bonuses)
+                if (value) add(StatText(stat, value) + (each && lit && times > 0 ? NowText(stat, value * times) : std::string()), lit);
         }
     }
     usedRows = row;
@@ -223,6 +219,14 @@ void* Create() noexcept {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
+void Log(const char* text) noexcept {
+    HANDLE file = CreateFileW(L"novaclient_tooltip.log", FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written_ = 0;
+    WriteFile(file, text, static_cast<DWORD>(lstrlenA(text)), &written_, nullptr);
+    CloseHandle(file);
+}
+
 // The stock manager drops every window when the player returns to the character list, so a stale pointer is rebuilt.
 bool Ensure() {
     if (window && Alive()) return true;
@@ -235,7 +239,11 @@ bool Ensure() {
     void* created = Create();
     if (!created) return false;
     window = created;
-    CollectTextControls(created);   // a missing control only leaves its line empty (never create a second window)
+    // A missing control only leaves its line empty (never create a second window). The count is logged: 2 x Rows texts,
+    // 9 frame pieces and one separator per tier.
+    char line[96];
+    wsprintfA(line, "tier window: %d of %d controls found\r\n", CollectTextControls(created), 2 * Rows + 9 + TierWire::MaxTier);
+    Log(line);
     return true;
 }
 
@@ -248,7 +256,7 @@ void Open() noexcept {
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
-// An image control keeps its place inside the window (+0x20, +0x24) beside its screen rectangle.
+// A sprite keeps its place inside the window (+0x20, +0x24) beside its screen rectangle.
 void SetPiece(void* piece, int winX, int winY, int x, int y, int width, int height) noexcept {
     if (!piece) return;
     __try {
@@ -259,41 +267,36 @@ void SetPiece(void* piece, int winX, int winY, int x, int y, int width, int heig
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
-// Right of the item window (left of it when the screen has no room), as high as it, taller only when the lines need it.
+// Right of the item window (left of it when the screen has no room), as high as its own lines need, like the stock item
+// window; moved up when it would leave the bottom of the screen.
 void Place() noexcept {
     RECT screen{};
     const HWND game = GetActiveWindow();
-    int x = shown.x + shown.width;
-    if (game && GetClientRect(game, &screen) && x + Width > screen.right) x = shown.x - Width;
-    const int needed = RowTop + usedRows * RowPitch + 10;
-    int height = shown.height > needed ? shown.height : needed;
+    int x = shown.x + shown.width, y = shown.y;
+    int height = RowTop + usedRows * RowPitch + 10;
     if (height < MinHeight) height = MinHeight;
-    Placed now{x, shown.y, height, {}};
+    if (game && GetClientRect(game, &screen)) {
+        if (x + Width > screen.right) x = shown.x - Width;
+        if (y + height > screen.bottom) y = screen.bottom > height ? screen.bottom - height : 0;
+    }
+    Placed now{x, y, height, {}};
     std::memcpy(now.rows, lineRow, sizeof now.rows);
     __try {
         auto* bytes = static_cast<unsigned char*>(window);
         if (std::memcmp(&now, &placed, sizeof now) == 0 && *reinterpret_cast<int*>(bytes + kX) == x &&
-            *reinterpret_cast<int*>(bytes + kY) == shown.y) return;
+            *reinterpret_cast<int*>(bytes + kY) == y) return;
         *reinterpret_cast<int*>(bytes + kX) = x;
-        *reinterpret_cast<int*>(bytes + kY) = shown.y;
+        *reinterpret_cast<int*>(bytes + kY) = y;
         *reinterpret_cast<int*>(bytes + kWidth) = Width;
         *reinterpret_cast<int*>(bytes + kHeight) = height;
         reinterpret_cast<RelayoutFn>(0x0056B240)(window);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
     const int left[3] = {0, Corner, Width - Corner}, widths[3] = {Corner, Width - 2 * Corner, Corner};
     const int top[3] = {0, Corner, height - Corner}, heights[3] = {Corner, height - 2 * Corner, Corner};
-    for (int i = 0; i < 9; ++i) SetPiece(frame[i], x, shown.y, left[i % 3], top[i / 3], widths[i % 3], heights[i / 3]);
-    for (int i = 0; i < WeaponTier::kMaxTier; ++i)
-        SetPiece(separators[i], x, shown.y, 10, RowTop + lineRow[i] * RowPitch + RowPitch / 2, Width - 20, 1);
+    for (int i = 0; i < 9; ++i) SetPiece(frame[i], x, y, left[i % 3], top[i / 3], widths[i % 3], heights[i / 3]);
+    for (int i = 0; i < TierWire::MaxTier; ++i)
+        SetPiece(separators[i], x, y, 10, RowTop + lineRow[i] * RowPitch + RowPitch / 2, Width - 20, 1);
     placed = now;
-}
-
-void Log(const char* text) noexcept {
-    HANDLE file = CreateFileW(L"novaclient_tooltip.log", FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return;
-    DWORD written_ = 0;
-    WriteFile(file, text, static_cast<DWORD>(lstrlenA(text)), &written_, nullptr);
-    CloseHandle(file);
 }
 
 void Hide() noexcept {
@@ -305,11 +308,8 @@ void Hide() noexcept {
 }
 
 LONG Attach() {
-    std::ifstream in("./weapontier.ini");
-    if (!in) return NO_ERROR;   // no file: no window
     if (GetFileAttributesW(L"Bitmaps\\Interface4\\UI\\weapon_tier.ui") == INVALID_FILE_ATTRIBUTES) return NO_ERROR;
-    table.Load(in);
-    if (table.Empty() || !Matches()) return NO_ERROR;
+    if (!Matches()) return NO_ERROR;
     LONG error = DetourAttach(&reinterpret_cast<PVOID&>(originalPlain), reinterpret_cast<PVOID>(DrawPlain));
     if (error == NO_ERROR) error = DetourAttach(&reinterpret_cast<PVOID&>(originalSocket), reinterpret_cast<PVOID>(DrawSocket));
     return error;
@@ -330,7 +330,7 @@ void Frame() {
         Open();
         open = true;
         char line[160];
-        wsprintfA(line, "tier window: shown beside item box x=%d y=%d w=%d h=%d\r\n", shown.x, shown.y, shown.width, shown.height);
+        wsprintfA(line, "tier window: shown beside item box x=%d y=%d w=%d h=%d, own h=%d\r\n", shown.x, shown.y, shown.width, shown.height, placed.height);
         Log(line);
     }
 }

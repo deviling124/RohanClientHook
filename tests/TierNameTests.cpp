@@ -1,4 +1,5 @@
 #include "../src/ItemTooltip/TierName.h"
+#include "../src/ItemTooltip/TierStore.h"
 #include <cstdio>
 #include <string>
 
@@ -33,6 +34,33 @@ int main() {
     Check(!TierName::Prefix(1, Make(""), storage, out), "empty name unchanged");
     const std::string huge(200, 'x');
     Check(!TierName::Prefix(1, Make(huge.c_str()), storage, out), "oversized name unchanged");
+    TierPanel::Store store;
+    std::vector<TierWire::Entry> table;
+    for (unsigned i = 0; i < 900; ++i) table.push_back({100 + i, 2, 0, 181, 7});
+    table.push_back({999, 1, 5, 70, 10});
+    table.push_back({999, 1, 7, 7, 10});
+    const auto parts = TierWire::Build(table);
+    Check(store.Wanted(1000) && !store.Wanted(2000) && store.Wanted(7000), "asked again only after a pause");
+    store.Accept(parts[1]);
+    Check(!store.Listed(100), "a later part alone is ignored");
+    store.Accept(parts[0]);
+    Check(!store.Listed(100), "nothing is shown before the last part");
+    store.Accept(parts[1]);
+    Check(store.Listed(100) && store.Listed(999) && !store.Listed(5) && store.Find(100, 2)[{0, false}].at(0).second == 7 && store.Find(100, 1).empty(), "whole table");
+    const auto levels = store.Find(999, 1);
+    Check(levels.size() == 2 && levels.begin()->first.first == 5 && levels.rbegin()->second[0].first == 7, "refine levels in order");
+    Check(TierPanel::StatText(70, 10) == "All Status: +10" && TierPanel::StatText(7, 10) == "Weapon Attack: +10%" &&
+          TierPanel::StatText(181, 2) == "PvP Atk : 2%" && TierPanel::StatText(89, 3) == "Phys. Penetration: +3" && TierPanel::StatText(97, 3) == "Option 97: +3", "line texts");
+    TierPanel::Store per;
+    for (const auto& part : TierWire::Build({{5, 3, 7, 7, 10}, {5, 3, 7 | TierWire::EachBit, 70, 1}}, 12)) per.Accept(part);
+    const auto both = per.Find(5, 3);
+    Check(both.size() == 2 && !both.begin()->first.second && both.rbegin()->first.second && per.MaxEnhance() == 12, "per level block after the one-time block");
+    Check(TierPanel::NowText(70, 4) == " (now +4)" && TierPanel::NowText(7, 9) == " (now +9%)" && TierPanel::NowText(181, 6) == " (now 6%)", "current totals");
+    Check(!store.Wanted(100000), "not asked again once received");
+    store.Accept({9, 9, 9});
+    Check(store.Listed(100), "a malformed part changes nothing");
+    store.Reset();
+    Check(!store.Listed(100) && store.Wanted(100001), "forgotten with the connection");
     std::printf(failures ? "%d failures\n" : "tier name tests passed\n", failures);
     return failures ? 1 : 0;
 }
