@@ -1,5 +1,6 @@
 #include "CombatStatLines.h"
 #include "TooltipVariants.generated.h"
+#include "TierName.h"
 #include <cstdint>
 #include <cstring>
 #include "detours.h"
@@ -439,6 +440,28 @@ using AddLineFn = void(__thiscall*)(void*, const unsigned char*, int, int);
 AddLineFn originalAddLine = reinterpret_cast<AddLineFn>(0x00546690);
 volatile LONG g_addLineCalls = 0;
 
+// Weapon tier: the title builder 0x8AC1C0 (__thiscall(items, item, itemData, tooltip)) adds the title as a tooltip line. While it runs,
+// the first added line gets the "[TierN] " prefix of this item copy's tier option.
+using TitleFn = void(__thiscall*)(void*, void*, void*, void*);
+TitleFn originalTitle = reinterpret_cast<TitleFn>(0x008AC1C0);
+thread_local int g_titleTier = 0;
+
+void __fastcall Title(void* self, void*, void* item, void* data, void* tooltip) {
+    // 0xACCDB0: __thiscall(item, option number), the value of that option on this item copy or 0.
+    g_titleTier = item ? reinterpret_cast<int(__thiscall*)(void*, int)>(0x00ACCDB0)(item, TierName::kTierOption) : 0;
+    originalTitle(self, item, data, tooltip);
+    g_titleTier = 0;
+}
+
+bool TitleMatches() {
+    __try {
+        static const unsigned char title[8] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8, 0x6A, 0xFF};
+        static const unsigned char option[9] = {0x51, 0x8B, 0x54, 0x24, 0x08, 0x8D, 0x04, 0x24, 0x50};
+        return std::memcmp(reinterpret_cast<const void*>(0x008AC1C0), title, sizeof title) == 0 &&
+               std::memcmp(reinterpret_cast<const void*>(0x00ACCDB0), option, sizeof option) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 void __fastcall AddLine(void* self, void*, const unsigned char* text, int a, int b) {
     if (InterlockedIncrement(&g_addLineCalls) <= 120) {
         char line[200];
@@ -450,6 +473,15 @@ void __fastcall AddLine(void* self, void*, const unsigned char* text, int a, int
             wsprintfA(line, "  addline len=%u a=%d b=%d text=[%s]\r\n", length, a, b, copy);
         } __except (EXCEPTION_EXECUTE_HANDLER) { wsprintfA(line, "  addline (unreadable)\r\n"); }
         LogLine(line);
+    }
+    if (const int tier = g_titleTier) {
+        g_titleTier = 0;   // the title only
+        char storage[160];
+        TierName::NativeString title{};
+        if (TierName::Prefix(tier, *reinterpret_cast<const TierName::NativeString*>(text), storage, title)) {
+            originalAddLine(self, reinterpret_cast<const unsigned char*>(&title), a, b);
+            return;
+        }
     }
     originalAddLine(self, text, a, b);
 }
@@ -463,6 +495,7 @@ LONG Attach() {
     if (error == NO_ERROR) error = DetourAttach(&reinterpret_cast<PVOID&>(originalFormatterA), reinterpret_cast<PVOID>(FormatterA));
     if (error == NO_ERROR) error = DetourAttach(&reinterpret_cast<PVOID&>(originalFormatterB), reinterpret_cast<PVOID>(FormatterB));
     if (error == NO_ERROR) error = DetourAttach(&reinterpret_cast<PVOID&>(originalAddLine), reinterpret_cast<PVOID>(AddLine));
+    if (error == NO_ERROR && TitleMatches()) error = DetourAttach(&reinterpret_cast<PVOID&>(originalTitle), reinterpret_cast<PVOID>(Title));
     return error;
 }
 }

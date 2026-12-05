@@ -55,6 +55,8 @@
 <ClCompile Include="src\CollectionBook\CollectionBookClient.cpp" />
 <ClCompile Include="src\CollectionBook\NpcMenu.cpp" />
 <ClCompile Include="src\ItemTooltip\CombatStatLines.cpp" />
+<ClCompile Include="src\ItemTooltip\TierPanel.cpp" />
+<ClCompile Include="src\ItemTooltip\TierGlow.cpp" />
 <ClCompile Include="src\CostumeEffect\CostumeWindow.cpp" />
 <ClCompile Include="src\CostumeEffect\CostumePreview.cpp" />
 <ClCompile Include="src\CostumeEffect\CostumeGuard.cpp" />
