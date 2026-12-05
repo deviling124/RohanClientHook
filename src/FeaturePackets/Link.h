@@ -4,6 +4,7 @@
 // server (or something posing as it) sends is trusted: sizes, header and source connection are checked and the
 // queue is bounded.
 #include "../../shared/FeaturePacket.h"
+#include "../../shared/WeaponTierProtocol.h"
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -136,13 +137,14 @@ public:
 
 private:
     static std::vector<FeatureWire::Supported> Ours() {
-        std::vector<FeatureWire::Supported> list{{FeatureWire::BossCheck, FeatureWire::BossVersion}};
+        std::vector<FeatureWire::Supported> list{{FeatureWire::BossCheck, FeatureWire::BossVersion},
+                                                 {FeatureWire::TierTable, TierWire::Version}};
         for (const auto& f : FeatureWire::LineFeatures) list.push_back({f.feature, FeatureWire::LineVersion});
         return list;
     }
     static const char* Name(std::uint8_t feature) {
         const FeatureWire::LineFeature* f = FeatureWire::FindLineFeature(feature);
-        return f ? f->name : "boss_check";
+        return f ? f->name : feature == FeatureWire::TierTable ? "weapon_tier" : "boss_check";
     }
     void ResetLocked() {
         routes_.clear();

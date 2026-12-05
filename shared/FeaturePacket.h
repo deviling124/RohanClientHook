@@ -23,7 +23,8 @@ inline constexpr std::size_t HeaderBytes = 8, MaxRequestBytes = 1024, MaxReplyBy
 
 enum Feature : std::uint8_t {
     Control = 0, BossCheck = 1, Inspect = 2, DropBuff = 3, CostumeEffect = 4,
-    EventShop = 5, CollectionBook = 6, QuestBoard = 7, EventManager = 8
+    EventShop = 5, CollectionBook = 6, QuestBoard = 7, EventManager = 8,
+    TierTable = 10 /* shared/WeaponTierProtocol.h */
 };
 enum ControlMessage : std::uint8_t { Hello = 1, Welcome = 2 };
 enum BossMessage : std::uint8_t { BossList = 1, BossMove = 2, BossRows = 3, BossMoved = 4, BossError = 5 };
