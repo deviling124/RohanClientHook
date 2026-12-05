@@ -35,6 +35,8 @@
 #include "Inspect/PlayerMenu.h"
 #include "CollectionBook/NpcMenu.h"
 #include "ItemTooltip/CombatStatLines.h"
+#include "ItemTooltip/TierPanel.h"
+#include "ItemTooltip/TierGlow.h"
 #include "CostumeEffect/CostumeClient.h"
 #include "CostumeEffect/CostumeWindow.h"
 #include "CostumeEffect/CostumePreview.h"
@@ -267,6 +269,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* self,const RECT* source,cons
     BossCheckWindow::Frame(); // the Boss Check window
     QuestBoardWindow::Frame(); // the Quest Board window (`.quests`)
     CostumeWindow::Frame(); // the Costume Effect window (`.costume`)
+    TierPanel::Frame(); // the weapon tier bonus window beside the item detail window
     EventPopupWindow::Frame(); // the Event Manager join popup
     MinimapButton::Frame(); // the Boss Check button on the minimap
     StatusTrace::Frame(); // F10 capture for the Character Information trace (statustrace.on only)
@@ -414,6 +417,8 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=PlayerMenu::Attach();
     if(result==NO_ERROR) result=NpcMenu::Attach();
     if(result==NO_ERROR) result=CombatStatLines::Attach();
+    if(result==NO_ERROR) result=TierPanel::Attach();
+    if(result==NO_ERROR) result=TierGlow::Attach();
     if(result==NO_ERROR) result=CostumePreview::Attach();
     if(result==NO_ERROR) result=CostumeGuard::Attach();
     if(result==NO_ERROR) result=MinimapButton::Attach();
