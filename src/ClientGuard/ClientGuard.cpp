@@ -165,7 +165,7 @@ Mode ReadConfiguredMode(bool& featurePackets) {
     wchar_t* separator = wcsrchr(path, L'\\');
     if (!separator || static_cast<std::size_t>(separator - path) + 16 >= MAX_PATH) return Mode::Disabled;
     wcscpy_s(separator + 1, MAX_PATH - (separator + 1 - path), L"novaclient.ini");
-    featurePackets = GetPrivateProfileIntW(L"feature_packets", L"enabled", 0, path) == 1;
+    featurePackets = GetPrivateProfileIntW(L"feature_packets", L"enabled", 1, path) == 1;
     wchar_t value[16]{};
     GetPrivateProfileStringW(L"client_guard", L"mode", L"disabled", value, 16, path);
     char narrow[16]{};

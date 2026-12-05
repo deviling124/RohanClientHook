@@ -94,6 +94,9 @@ void Fill(const EventManager::InviteStore::View& view) {
     if (view.state == EventManagerWire::State::Dead) line = "Revive first, then Join.";
     else if (view.state == EventManagerWire::State::WrongPlace) line = "Go to the main world first.";
     else if (view.state == EventManagerWire::State::Failed) line = "Move failed. Try again.";
+    else if (view.state == EventManagerWire::State::Kiosk) line = "Close your shop first.";
+    else if (view.state == EventManagerWire::State::Prison) line = "You cannot join from prison.";
+    else if (view.state == EventManagerWire::State::Combat) line = "Wait after PvP, then Join.";
     SetText(NameText, view.name);
     SetText(TimeText, time);
     SetText(LineText, line);

@@ -334,9 +334,17 @@ void FingerprintAndAttach() {
     Check(ClientGuard::ParseMode("audit") == Mode::Audit && ClientGuard::ParseMode("enforce") == Mode::Enforce, "modes parse");
     Check(ClientGuard::ParseMode("ENFORCE") == Mode::Disabled && ClientGuard::ParseMode("") == Mode::Disabled &&
           ClientGuard::ParseMode(nullptr) == Mode::Disabled, "anything else is disabled");
-    // No novaclient.ini beside the test executable and no pinned key: Attach must do nothing.
+    // Feature packets are on without an ini, so switch them off beside the test executable. With that and the
+    // channel off, Attach must do nothing.
+    wchar_t ini[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, ini, MAX_PATH);
+    wcscpy_s(wcsrchr(ini, L'\\') + 1, 20, L"novaclient.ini");
+    const bool created = GetFileAttributesW(ini) == INVALID_FILE_ATTRIBUTES &&
+                         WritePrivateProfileStringW(L"feature_packets", L"enabled", L"0", ini);
+    Check(created, "wrote the test ini");
     Check(ClientGuard::Attach() == NO_ERROR, "Attach with no config succeeds without hooking");
     Check(std::strstr(ClientGuard::StatusText(), "disabled") != nullptr, "and reports that it is disabled");
+    if (created) DeleteFileW(ini);
 }
 } // namespace
 

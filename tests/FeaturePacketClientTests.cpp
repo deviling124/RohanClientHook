@@ -88,7 +88,7 @@ int main() {
     unsigned packetLogs = 0, chatLogs = 0, agreedLogs = 0;
     for (const auto& text : logs) {
         packetLogs += text == "feature packets: inspect is sent as packets";
-        chatLogs += text == "feature packets: collection_book is sent over chat";
+        chatLogs += text == "feature packets: collection_book was not sent: the server has not agreed packets for it";
         agreedLogs += text.find("agreed with the server") != std::string::npos;
     }
     Check(packetLogs == 1 && chatLogs == 1 && agreedLogs == 1, "each route is logged once");

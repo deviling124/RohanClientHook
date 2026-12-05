@@ -14,6 +14,5 @@ int Submit(void* self,int opcode,void* body,unsigned a,unsigned b);
 void Receive(void* caller,void* self,unsigned mode,void* text,void* name,unsigned sender,
              unsigned a=0,unsigned b=0,unsigned c=0,unsigned d=0,unsigned e=0,unsigned f=0,
              void* links=nullptr,void* object=nullptr,unsigned count=0);
-std::size_t Incoming();
 std::size_t Outgoing();
 }

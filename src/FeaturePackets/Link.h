@@ -95,7 +95,7 @@ public:
         }
         return Push(connection, FeatureWire::Build(header, payload));
     }
-    // True when the hidden Say command went out as a packet; false: send it as chat, as before.
+    // True when the command line went out as a packet; false: the server has not agreed it, and it is dropped.
     bool SendLine(const std::string& command) {
         using namespace FeatureWire;
         const LineFeature* f = FeatureOfCommand(command);
@@ -110,11 +110,11 @@ public:
         LogFn log;
         {
             std::lock_guard<std::mutex> guard(lock_);
-            // Only a server with feature packets: otherwise everything is chat and there is nothing to tell.
+            // Only a server with feature packets: otherwise there is no connection to report on.
             if (!connection_ || !routes_.insert({feature, packet}).second) return;
             log = log_;
         }
-        if (log) log((std::string("feature packets: ") + Name(feature) + (packet ? " is sent as packets" : " is sent over chat")).c_str());
+        if (log) log((std::string("feature packets: ") + Name(feature) + (packet ? " is sent as packets" : " was not sent: the server has not agreed packets for it")).c_str());
     }
     // The reply line of a line feature, or empty for anything else or anything malformed.
     static std::string ReplyLine(const FeatureWire::Message& m) {
