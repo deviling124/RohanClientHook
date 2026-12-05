@@ -22,8 +22,8 @@ inline constexpr std::size_t ChannelOfferOffset = 44;
 inline constexpr std::size_t HeaderBytes = 8, MaxRequestBytes = 1024, MaxReplyBytes = 8176;
 
 enum Feature : std::uint8_t {
-    Control = 0, BossCheck = 1, Inspect = 2, DropBuff = 3, CostumeEffect = 4,
-    EventShop = 5, CollectionBook = 6, QuestBoard = 7, EventManager = 8,
+    Control = 0, BossCheck = 1, Inspect = 2, DropBuff = 3 /* retired, do not reuse */, CostumeEffect = 4,
+    EventShop = 5, CollectionBook = 6, QuestBoard = 7, EventManager = 8, HunterKit = 9,
     TierTable = 10 /* shared/WeaponTierProtocol.h */
 };
 enum ControlMessage : std::uint8_t { Hello = 1, Welcome = 2 };
@@ -112,7 +112,7 @@ inline bool ParseBossRows(const Bytes& p, std::vector<BossRow>& out) {
 // Line features, version 2. Message 1 is one command (client to server), message 2 one reply line (server to
 // client). The request field is 0: the lines carry their own nonce. The payload is binary: the fields of the
 // line after its first word (`.ins1`, `INS1`, ...), which the feature id already says. See EncodeFields.
-// Both ends keep the text form in memory, so the parsers and windows are the same on the chat route.
+// Both ends keep the text form in memory for the handlers, parsers and windows.
 inline constexpr std::uint8_t LineVersion = 2;
 enum LineMessage : std::uint8_t { LineCommand = 1, LineReply = 2 };
 inline constexpr std::size_t MaxCommandBytes = 160, MaxLineBytes = 213; // as text
@@ -127,12 +127,12 @@ struct LineFeature {
 };
 inline constexpr LineFeature LineFeatures[] = {
     {Inspect, "inspect", ".ins1 ", false, "[Inspect]", "INS1 "},
-    {DropBuff, "drop_buff", ".dbf1", true, "[DropBuff]", "DBF1 "},
     {CostumeEffect, "costume_effect", ".cos1 ", false, "[Costume]", "COS1 "},
     {EventShop, "event_shop", ".eps1 ", false, "[EventShop]", "EPS1 "},
     {CollectionBook, "collection_book", ".cbk1 ", false, "[CollectionBook]", "CBK1 "},
     {QuestBoard, "quest_board", ".qst1 ", false, "[QuestBoard]", "QST1 "},
     {EventManager, "event_manager", ".evm1 join ", false, "", ""},
+    {HunterKit, "hunter_kit", ".ahkui1 ", false, "[AdvancedHK]", "AHKUI1 "},
 };
 inline const LineFeature* FindLineFeature(std::uint8_t feature) {
     for (const LineFeature& f : LineFeatures)
@@ -301,6 +301,17 @@ inline bool Decode(const std::string& first, const Bytes& in, std::size_t maxTex
     return true;
 }
 } // namespace detail
+
+// The hidden Say commands older clients send. The server swallows them: they run nothing and are never shown.
+// Commands people type (.epshop, .ahk, .dropbuff) are not among them.
+inline bool IsRetiredChatCommand(const char* text, std::size_t n) {
+    std::string word;
+    for (std::size_t i = 0; text && i < n && i < 10 && text[i] && text[i] != ' ' && text[i] != '\r' && text[i] != '\n'; ++i)
+        word += text[i] >= 'A' && text[i] <= 'Z' ? static_cast<char>(text[i] + 32) : text[i];
+    for (const char* retired : {".ahkui1", ".bos1", ".cbk1", ".cos1", ".dbf1", ".eps1", ".evm1", ".ins1", ".qst1"})
+        if (word == retired) return true;
+    return false;
+}
 
 // A command or reply line of `f` as a payload, and back. False: not representable or malformed.
 inline bool EncodeCommand(const LineFeature& f, const std::string& command, Bytes& payload) {

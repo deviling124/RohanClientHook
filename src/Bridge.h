@@ -2,13 +2,12 @@
 #include <windows.h>
 class AhkWindow;
 class EventShopWindow;
-class DropBuffHud;
 namespace Bridge {
 // Called inside the caller's Detours transaction, before client game code runs.
 LONG Attach();
 // Called on the game thread each time the server says another player hit this one (it only stops the Hunter Kit).
 void SetAttackedByPlayerHandler(void (*handler)());
-void Frame(AhkWindow& window,HWND gameWindow,EventShopWindow* shop=nullptr,DropBuffHud* hud=nullptr);
+void Frame(AhkWindow& window,HWND gameWindow,EventShopWindow* shop=nullptr);
 void Pump();
 bool SessionMatches();
 // True once after the Collection Book window was requested (NPC dialog line).
@@ -25,5 +24,5 @@ bool TakeQuestRequest();
 void OpenBossCheck();
 // Teaches the Say header if the player has not chatted yet, so a queued command (a click in the Boss Check window) can be sent.
 void LearnSayHeader();
-void Disconnect(AhkWindow& window,EventShopWindow* shop=nullptr,DropBuffHud* hud=nullptr);
+void Disconnect(AhkWindow& window,EventShopWindow* shop=nullptr);
 }

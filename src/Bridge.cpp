@@ -2,7 +2,6 @@
 #include "AhkWindow.h"
 #include "CustomEvents/EventNotice.h"
 #include "EventShop/EventShopWindow.h"
-#include "DropBuff/DropBuffHud.h"
 #include "CollectionBook/CollectionBookClient.h"
 #include "Inspect/InspectClient.h"
 #include "BossCheck/BossCheckClient.h"
@@ -33,7 +32,7 @@ using IngressFn=void(__thiscall*)(void*,unsigned,void*,void*,unsigned,unsigned,u
 auto sendOriginal=reinterpret_cast<SendFn>(0x407f50);
 auto ingressOriginal=reinterpret_cast<IngressFn>(0x5ea790);
 std::mutex queueMutex;
-std::deque<std::string> incoming,outgoing;
+std::deque<std::string> outgoing;
 std::atomic<void(*)()> attackedByPlayer{nullptr};
 std::atomic<bool> openRequested{false};
 std::atomic<bool> shopRequested{false};
@@ -46,16 +45,14 @@ std::atomic<bool> bossRequested{false}; // the Boss Check window was requested (
 bool pendingInspectSlots=false;       // `.inspect <name> slots`, guarded by queueMutex
 std::atomic<bool> sessionResetRequested{false};
 std::atomic<DWORD> gameThread{0};
-std::array<unsigned char,21> sayPrefix{};
 std::atomic<void*> connection{nullptr};
 std::atomic<unsigned> character{0};
 std::atomic<bool> prefixReady{false};
 // Set only when the runtime owns a drop-buff countdown: then any Say also teaches the Say header.
-std::atomic<bool> learnFromChat{false};
 HWND gameHwnd=nullptr;
 #ifdef AHK_BRIDGE_TESTING
 void* testConnection=nullptr;
-unsigned testCharacter=0,testMetadataA=0,testMetadataB=0;
+unsigned testCharacter=0;
 thread_local void* testCaller=nullptr;
 #endif
 
@@ -95,16 +92,6 @@ bool Current(void*& current,unsigned& id) {
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
 #endif
 }
-bool Metadata(unsigned& a,unsigned& b) {
-#ifdef AHK_BRIDGE_TESTING
-    a=testMetadataA;b=testMetadataB;return true;
-#else
-    __try {
-        a=*reinterpret_cast<unsigned*>(0xd7b8e8);b=*reinterpret_cast<unsigned*>(0xd7b8ec);
-        return true;
-    } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
-#endif
-}
 bool IsOpenCommand(const char* text,short length) {
     while(length && (text[length-1]==' ' || text[length-1]=='\0')) --length;
     return length==4 && text[0]=='.' && (text[1]=='a'||text[1]=='A') &&
@@ -137,15 +124,14 @@ bool IsCostumeCommand(const char* text,short length) {
     while(length && (text[length-1]==' ' || text[length-1]=='\0')) --length;
     return length==8 && _strnicmp(text,".costume",8)==0;
 }
-// Remembers the connection and the 21-byte Say header so queued commands can be sent as Say later.
-void Learn(void* self,unsigned id,const unsigned char* prefix) {
+// Binds the session (connection, character, game thread) that queued commands are sent on.
+void Learn(void* self,unsigned id) {
     std::lock_guard<std::mutex> guard(queueMutex);
     const bool changed=!prefixReady.load() || connection.load()!=self || character.load()!=id;
     if(changed) {
-        outgoing.clear();incoming.clear();sessionResetRequested=true;
+        outgoing.clear();sessionResetRequested=true;
     }
     connection=self;character=id;prefixReady=true;
-    std::memcpy(sayPrefix.data(),prefix,21);
     gameThread=GetCurrentThreadId();
 }
 int __fastcall Send(void* self,void*,int opcode,void* body,unsigned a,unsigned b) {
@@ -156,10 +142,10 @@ int __fastcall Send(void* self,void*,int opcode,void* body,unsigned a,unsigned b
             const bool inspect=IsInspectCommand(text,length,inspectName);
             const bool command=IsOpenCommand(text,length) || IsShopCommand(text,length) || IsCostumeCommand(text,length) || IsQuestsCommand(text,length) || inspect;
             void* current=nullptr;unsigned id=0;
-            if(Current(current,id) && current==self && (command || learnFromChat.load())) {
+            if(Current(current,id) && current==self && command) {
                 // With the countdown active any ordinary Say teaches the header, so the background
                 // poll needs no typed command. Without it only the explicit commands do.
-                Learn(self,id,prefix);
+                Learn(self,id);
                 if(command) {
                     if(inspect) {
                         std::lock_guard<std::mutex> guard(queueMutex);
@@ -211,35 +197,6 @@ void __fastcall Ingress(void* self,void*,unsigned mode,void* text,void* name,uns
             if(const auto handler=attackedByPlayer.load()) handler();
             return;
         }
-        // Quest Board kill progress arrives unasked, often before the player has typed anything (no Say header learned yet), so it
-        // is taken without the session check. Only the display line (QuestWire::ParseProgress validates it); it sends nothing back.
-        char progress[256]{};std::size_t p=0;
-        if(ReadString(name,source,sizeof source,s) && std::string_view(source,s)=="[QuestBoard]" &&
-           ReadString(text,progress,sizeof progress,p) && std::string_view(progress,p).substr(0,10)=="QST1 prog ") {
-            std::lock_guard<std::mutex> guard(queueMutex);
-            try {if(incoming.size()<32) incoming.emplace_back(progress,p);} catch(...) {}
-            return;
-        }
-    }
-    if(caller==reinterpret_cast<void*>(0x402f14) && mode==3 && sender==0 && Bridge::SessionMatches()) {
-        char message[256]{},source[32]{};std::size_t n=0,s=0;
-        if(ReadString(text,message,sizeof message,n) && ReadString(name,source,sizeof source,s) &&
-           ((s==12 && std::memcmp(source,"[AdvancedHK]",12)==0 && n>=7 && std::memcmp(message,"AHKUI1 ",7)==0) ||
-            (s==11 && std::memcmp(source,"[EventShop]",11)==0 && n>=5 && std::memcmp(message,"EPS1 ",5)==0) ||
-            (s==16 && std::memcmp(source,"[CollectionBook]",16)==0 && n>=5 && std::memcmp(message,"CBK1 ",5)==0) ||
-            (s==9 && std::memcmp(source,"[Inspect]",9)==0 && n>=5 && std::memcmp(message,"INS1 ",5)==0) ||
-            (s==11 && std::memcmp(source,"[BossCheck]",11)==0 && n>=5 && std::memcmp(message,"BOS1 ",5)==0) ||
-            (s==12 && std::memcmp(source,"[QuestBoard]",12)==0 && n>=5 && std::memcmp(message,"QST1 ",5)==0) ||
-            (s==CostumeWire::Source.size() && std::memcmp(source,CostumeWire::Source.data(),s)==0 &&
-             n>=CostumeWire::ReplyPrefix.size() && std::memcmp(message,CostumeWire::ReplyPrefix.data(),CostumeWire::ReplyPrefix.size())==0) ||
-            (s==DropBuffWire::Source.size() && std::memcmp(source,DropBuffWire::Source.data(),s)==0 &&
-             n>=DropBuffWire::Prefix.size() && std::memcmp(message,DropBuffWire::Prefix.data(),DropBuffWire::Prefix.size())==0))) {
-            std::lock_guard<std::mutex> guard(queueMutex);
-            // A Quest Pass answer is one line per reward (up to 200), all in one server tick.
-            const std::size_t room=std::memcmp(message,"QST1 ",5)==0?256:32;
-            try {if(incoming.size()<room) incoming.emplace_back(message,n);} catch(...) {}
-            return;
-        }
     }
     ingressOriginal(self,mode,text,name,sender,a,b,c,d,e,f,links,linkObject,count);
 }
@@ -257,41 +214,18 @@ bool SessionMatches() {
     return prefixReady.load() && Current(current,id) && current==connection.load() && id==character.load();
 }
 bool TakeBookRequest() {return bookRequested.exchange(false);}
-// Builds the 21-byte Say header the way the game does (ChatSubmit 0x5ec4d4): character id, then two pure table lookups of the
-// chat type word at 0xd419f8 (0x4be240, 0x4be320), the length word and zeros. This lets the book talk to the server without the
-// player having typed anything first.
+// Binds the session without the player having typed anything first.
 void RequestBook() {
     bookRequested=true;
 #ifndef AHK_BRIDGE_TESTING
     void* current=nullptr;unsigned id=0;
-    if(prefixReady.load() || !Current(current,id)) return;
-    __try {
-        const unsigned word=*reinterpret_cast<const unsigned short*>(0xd419f8);
-        const unsigned a=reinterpret_cast<unsigned(__cdecl*)(unsigned)>(0x4be240)(word);
-        const unsigned b=reinterpret_cast<unsigned(__cdecl*)(unsigned)>(0x4be320)(a);
-        unsigned char prefix[21]{};
-        std::memcpy(prefix,&id,4);std::memcpy(prefix+4,&b,4);
-        const unsigned short low=static_cast<unsigned short>(a);
-        std::memcpy(prefix+12,&low,2);
-        Learn(current,id,prefix);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+    if(!prefixReady.load() && Current(current,id)) Learn(current,id);
 #endif
 }
-// Same header building as RequestBook, in its own function (a __try cannot live next to the lock guard).
 void LearnHeaderNow() {
 #ifndef AHK_BRIDGE_TESTING
     void* current=nullptr;unsigned id=0;
-    if(prefixReady.load() || !Current(current,id)) return;
-    __try {
-        const unsigned word=*reinterpret_cast<const unsigned short*>(0xd419f8);
-        const unsigned a=reinterpret_cast<unsigned(__cdecl*)(unsigned)>(0x4be240)(word);
-        const unsigned b=reinterpret_cast<unsigned(__cdecl*)(unsigned)>(0x4be320)(a);
-        unsigned char prefix[21]{};
-        std::memcpy(prefix,&id,4);std::memcpy(prefix+4,&b,4);
-        const unsigned short low=static_cast<unsigned short>(a);
-        std::memcpy(prefix+12,&low,2);
-        Learn(current,id,prefix);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+    if(!prefixReady.load() && Current(current,id)) Learn(current,id);
 #endif
 }
 void RequestInspect(const char* name) {
@@ -307,45 +241,28 @@ void Pump() {
     if(GetCurrentThreadId()!=gameThread || !SessionMatches()) return;
     // One small ordered snapshot (10 messages max) on the original game thread.
     std::deque<std::string> commands;
-    std::array<unsigned char,21> prefix;
-    {std::lock_guard<std::mutex> guard(queueMutex);commands.swap(outgoing);prefix=sayPrefix;}
+    {std::lock_guard<std::mutex> guard(queueMutex);commands.swap(outgoing);}
     for(const auto& command:commands) {
         if(!SessionMatches()) break;
-        if(command.empty() || command.size()>160 ||
-           (command.compare(0,8,".ahkui1 ")!=0 && command.compare(0,6,".eps1 ")!=0 && command.compare(0,6,".cbk1 ")!=0 &&
-            command.compare(0,6,".ins1 ")!=0 && command.compare(0,6,".bos1 ")!=0 && command.compare(0,6,".cos1 ")!=0 && command.compare(0,6,".qst1 ")!=0 &&
-            command.compare(0,EventManagerWire::JoinPrefix.size(),EventManagerWire::JoinPrefix)!=0 && command!=DropBuffWire::PollCommand)) continue;
-        // A packet when the server agreed to it, otherwise the chat command as before.
-        if(FeaturePackets::Shared().SendLine(command)) continue;
-        std::array<unsigned char,181> body{};
-        std::memcpy(body.data(),prefix.data(),21);
-        const short length=static_cast<short>(command.size());
-        std::memcpy(body.data()+14,&length,2);
-        std::memset(body.data()+16,0,5); // no item-link payload or link flags
-        std::memcpy(body.data()+21,command.data(),command.size());
-        // Preserve the verified native send route/serializer and session arguments.
-        unsigned a=0,b=0;
-        if(!Metadata(a,b)) break;
-        sendOriginal(connection.load(),0x1f03,body.data(),a,b);
+        // Packets only: a command the server has not agreed is dropped, never typed into chat.
+        FeaturePackets::Shared().SendLine(command);
     }
 }
-void Disconnect(AhkWindow& window,EventShopWindow* shop,DropBuffHud* hud) {
+void Disconnect(AhkWindow& window,EventShopWindow* shop) {
     if(shop) shop->ResetSession();
-    if(hud) hud->Reset();
     CollectionBookClient::Shared().Reset();bookRequested=false;InspectClient::Shared().Reset();BossCheckClient::Shared().Reset();QuestBoardClient::Shared().Reset();QuestPassClient::Shared().Reset();questRequested=false;CostumeClient::Shared().Reset();costumeRequested=false;
     shopRequested=false;
     window.ResetSession();prefixReady=false;openRequested=false;sessionResetRequested=false;
     connection=nullptr;character=0;gameThread=0;
     std::lock_guard<std::mutex> guard(queueMutex);
-    incoming.clear();outgoing.clear();
+    outgoing.clear();
 }
-void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
+void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop) {
     gameHwnd=hwnd;
-    if(hud) learnFromChat=true;
-    if(sessionResetRequested.exchange(false)) {CollectionBookClient::Shared().Reset();window.ResetSession();if(shop) shop->ResetSession();if(hud) hud->Reset();}
+    if(sessionResetRequested.exchange(false)) {CollectionBookClient::Shared().Reset();window.ResetSession();if(shop) shop->ResetSession();}
     if(openRequested.exchange(false)) {if(shop) shop->Close();window.Open();}
     if(shopRequested.exchange(false) && shop) shop->Open();
-    if((window.Visible() || (shop && shop->Visible()) || prefixReady.load()) && !SessionMatches()) Disconnect(window,shop,hud);
+    if((window.Visible() || (shop && shop->Visible()) || prefixReady.load()) && !SessionMatches()) Disconnect(window,shop);
     {
         void* current=nullptr;unsigned id=0;
         FeaturePackets::Shared().Tick(Current(current,id),FeaturePackets::ChannelActive());
@@ -355,8 +272,7 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
             FeaturePackets::Shared().Send({FeatureWire::TierTable,TierWire::Version,TierWire::Request,1},{});
     }
     std::deque<std::string> replies;
-    {std::lock_guard<std::mutex> guard(queueMutex);replies.swap(incoming);}
-    // Replies that came as packets join the lines that came as chat.
+    // Reply packets, back in the line form the windows parse.
     for(const auto& message:FeaturePackets::Shared().Take()) {
         if(message.header.feature==FeatureWire::BossCheck) {
             for(auto& line:FeaturePackets::BossLines(message)) replies.push_back(std::move(line));
@@ -374,7 +290,6 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
         else if(reply.compare(0,5,"BOS1 ")==0) BossCheckClient::Shared().Receive(reply);
         else if(reply.compare(0,5,"QST1 ")==0) {QuestBoardClient::Shared().Receive(reply);QuestPassClient::Shared().Receive(reply);}
         else if(reply.compare(0,5,"COS1 ")==0) CostumeClient::Shared().Receive(reply,GetTickCount64());
-        else if(reply.compare(0,DropBuffWire::Prefix.size(),DropBuffWire::Prefix)==0) {if(hud) hud->Receive(reply);}
         else window.Receive(reply);
     }
     auto commands=window.TakeCommands();
@@ -395,9 +310,7 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
         for(auto& command:inspect.TakeCommands()) commands.push_back(std::move(command));
         auto& boss=BossCheckClient::Shared();
         boss.Tick(GetTickCount64());
-        // A packet when the server agreed to it, otherwise the chat command as before.
-        for(auto& command:boss.TakeCommands())
-            if(!FeaturePackets::SendBoss(FeaturePackets::Shared(),command)) commands.push_back(std::move(command));
+        for(auto& command:boss.TakeCommands()) FeaturePackets::SendBoss(FeaturePackets::Shared(),command);
         auto& quests=QuestBoardClient::Shared();
         quests.Tick(GetTickCount64());
         for(auto& command:quests.TakeCommands()) commands.push_back(std::move(command));
@@ -416,7 +329,6 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
         if(!notice.empty() && SessionMatches()) EventNotice::ShowLocal(("[Event Shop] " + notice).c_str());
         if(shop->Visible() && window.Visible()) window.Close();
     }
-    if(hud && SessionMatches() && hud->PollDue()) commands.emplace_back(DropBuffWire::PollCommand);
     if(!commands.empty() && SessionMatches()) {
         std::lock_guard<std::mutex> guard(queueMutex);
         if(outgoing.size()+commands.size()<=32)
@@ -427,11 +339,11 @@ void Frame(AhkWindow& window,HWND hwnd,EventShopWindow* shop,DropBuffHud* hud) {
 }
 #ifdef AHK_BRIDGE_TESTING
 namespace Test {
-void Configure(void* current,unsigned id,unsigned a,unsigned b,NativeSend sender,NativeIngress receiver) {
+void Configure(void* current,unsigned id,unsigned,unsigned,NativeSend sender,NativeIngress receiver) {
     std::lock_guard<std::mutex> guard(queueMutex);
-    incoming.clear();outgoing.clear();openRequested=false;shopRequested=false;bookRequested=false;sessionResetRequested=false;gameThread=0;
-    prefixReady=false;learnFromChat=false;connection=nullptr;character=0;sayPrefix.fill(0);gameHwnd=nullptr;
-    testConnection=current;testCharacter=id;testMetadataA=a;testMetadataB=b;
+    outgoing.clear();openRequested=false;shopRequested=false;bookRequested=false;sessionResetRequested=false;gameThread=0;
+    prefixReady=false;connection=nullptr;character=0;gameHwnd=nullptr;
+    testConnection=current;testCharacter=id;
     sendOriginal=sender;ingressOriginal=receiver;
 }
 void Session(void* current,unsigned id) {testConnection=current;testCharacter=id;}
@@ -442,7 +354,6 @@ void Receive(void* caller,void* self,unsigned mode,void* text,void* name,unsigne
     Ingress(self,nullptr,mode,text,name,sender,a,b,c,d,e,f,links,object,count);
     testCaller=nullptr;
 }
-std::size_t Incoming() {std::lock_guard<std::mutex> guard(queueMutex);return incoming.size();}
 std::size_t Outgoing() {std::lock_guard<std::mutex> guard(queueMutex);return outgoing.size();}
 }
 #endif

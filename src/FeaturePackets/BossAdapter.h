@@ -1,6 +1,5 @@
 #pragma once
-// Translates between the Boss Check client (which speaks the `.bos1` / `BOS1` lines) and the feature packets, so
-// the window and its state machine are the same on both routes.
+// Translates between the Boss Check client (which speaks the `.bos1` / `BOS1` lines) and the feature packets.
 #include "Link.h"
 #include "../../shared/BossCheckProtocol.h"
 #include <string>
@@ -8,7 +7,7 @@
 
 namespace FeaturePackets {
 
-// True when the command went out as a packet; false means: send it as chat, as before.
+// True when the command went out as a packet; false: it is dropped.
 inline bool SendBoss(Link& link, const std::string& command) {
     using namespace FeatureWire;
     BossWire::Request request;

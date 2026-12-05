@@ -12,7 +12,6 @@
 #include "backends/imgui_impl_win32.h"
 #include "AhkWindow.h"
 #include "EventShop/EventShopWindow.h"
-#include "DropBuff/DropBuffHud.h"
 #include "EventShop/ItemIcons.h"
 #include "Bridge.h"
 #include "Dx9Frame.h"
@@ -74,7 +73,6 @@ int cursorBumps=0;
 bool cursorOwned=false;
 AhkWindow window;
 EventShopWindow eventShop;
-DropBuffHud dropBuffHud;
 IDirect3DDevice9* primaryDevice=nullptr;
 HWND primaryWindow=nullptr;
 WNDPROC previousWndProc=nullptr;
@@ -281,7 +279,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* self,const RECT* source,cons
     if(guiReady && self==primaryDevice && GetCurrentThreadId()==renderThread &&
        (!overrideWindow || overrideWindow==primaryWindow)) {
         struct IconFrame { ~IconFrame() { EventShopIcons::ReleaseFrame(); } } iconFrame;
-        Bridge::Frame(window,primaryWindow,&eventShop,nullptr);
+        Bridge::Frame(window,primaryWindow,&eventShop);
         // Native chat timeout notices run on the owning window thread.
         static ULONGLONG lastCostumePump=0;
         if(GetTickCount64()-lastCostumePump>=50) {lastCostumePump=GetTickCount64();PostMessageW(primaryWindow,WM_APP+0x393,0,0);}
@@ -292,7 +290,6 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* self,const RECT* source,cons
         }
         if(!inputAvailable || !graphicsHealthy) {window.Close();eventShop.Close();}
         SetVisible(window.Visible() || eventShop.Visible());ReleaseClosedInput();
-        // The countdown label is drawn without opening any window or taking input.
         if((window.Visible() || eventShop.Visible()) && SUCCEEDED(self->TestCooperativeLevel())) {
             Dx9Frame frame(self);
             if(frame.Begin()) {
@@ -308,7 +305,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* self,const RECT* source,cons
                     graphicsHealthy=false;window.Close();eventShop.Close();SetVisible(false);
                     Log("Graphics state restoration failed; overlay disabled until device reset.");
                 }
-                Bridge::Frame(window,primaryWindow,&eventShop,nullptr);
+                Bridge::Frame(window,primaryWindow,&eventShop);
             } else {
                 window.Close();eventShop.Close();SetVisible(false);
                 if(!graphicsWarning) {
