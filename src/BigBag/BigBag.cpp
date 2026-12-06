@@ -4,6 +4,7 @@
 //  - 0x8A4160 (first empty slot) and 0x8A41A0 (find an item) stop at slot 29.
 //  - The bag window manager owns one window per size 6..30 and picks one at 0x68AF40. One more window of the 30 slot
 //    class per bigger size (36..60) loads our layout, whose extra slot controls are added to the window's slot list.
+//  - The default bag (inventory 1) is not an item: its size is fixed where the player storage is built and reset.
 // Server side: RohanMapServ_Hook src/BigBag.
 #include "BigBag.h"
 #include "Policy.h"
@@ -89,6 +90,11 @@ __declspec(naked) void ReceiveStub() {
     }
 }
 
+// ---- the default bag ----
+// "push 30; push 1" in the player storage constructor and reset.
+constexpr unsigned DefaultBagSites[] = {0x00B0CD74, 0x00B0D4AC};
+constexpr unsigned char defaultBagBytes[] = {0x6A, 0x1E, 0x6A, 0x01};
+
 // ---- the bigger bag windows ----
 constexpr unsigned WindowSize = 0x11C, StockControls = 0x39;
 constexpr unsigned PathImmediate = 0x00688287, CountImmediate = 0x006882C7, StockPath = 0x00C48E10;
@@ -141,7 +147,20 @@ void DrawSelected(void* window, void* control) {
             window, image, At<int>(control, 0x10), At<int>(control, 0x14), 2);
 }
 
+// The manager starts on the 30 slot window and only changes it when a tab is selected, so a bigger bag that is
+// already current (the default bag after login) needs its window picked here.
+void PickWindow(void* manager) {
+    void* player = Global(0x00D3FFC0);
+    if (!player) return;
+    void* storage = At<void*>(player, 0x5B4);
+    const int bag = At<int>(storage, 0x148);
+    if (reinterpret_cast<HasBagFn>(0x00ACFD60)(storage, bag))
+        if (BigWindow* big = ForSlots(SlotCount(storage, bag))) At<void*>(manager, 0xFC) = big->window;
+}
+
 void __fastcall Draw(void* manager, void*) {
+    PickWindow(manager);
+    KeepHeight();
     originalDraw(manager);
     void* window = At<void*>(manager, 0xFC);
     void* player = Global(0x00D3FFC0);
@@ -270,7 +289,9 @@ bool Matches() noexcept {
             Same(0x00689FA0, hit, sizeof hit) &&
             Same(0x0068B160, draw, sizeof draw) &&
             Same(0x0068B9A0, drawItem, sizeof drawItem) && Same(0x00688284, pathPush, sizeof pathPush) &&
-            Same(0x006882C5, countCheck, sizeof countCheck);
+            Same(0x006882C5, countCheck, sizeof countCheck) &&
+            Same(DefaultBagSites[0], defaultBagBytes, sizeof defaultBagBytes) &&
+            Same(DefaultBagSites[1], defaultBagBytes, sizeof defaultBagBytes);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
@@ -293,6 +314,10 @@ LONG Attach() {
     unsigned char jump[7] = {0xE9, 0, 0, 0, 0, 0x90, 0x90};
     const unsigned relative = reinterpret_cast<unsigned>(&ReceiveStub) - (ReceiveAt + 5);
     std::memcpy(jump + 1, &relative, 4);
-    return Write(ReceiveAt, jump, sizeof jump) ? NO_ERROR : ERROR_ACCESS_DENIED;
+    if (!Write(ReceiveAt, jump, sizeof jump)) return ERROR_ACCESS_DENIED;
+    const unsigned char size = BigBagPolicy::BigSlots;
+    for (unsigned site : DefaultBagSites)
+        if (!Write(site + 1, &size, 1)) return ERROR_ACCESS_DENIED;
+    return NO_ERROR;
 }
 }  // namespace BigBag
