@@ -302,17 +302,6 @@ inline bool Decode(const std::string& first, const Bytes& in, std::size_t maxTex
 }
 } // namespace detail
 
-// The hidden Say commands older clients send. The server swallows them: they run nothing and are never shown.
-// Commands people type (.epshop, .ahk, .dropbuff) are not among them.
-inline bool IsRetiredChatCommand(const char* text, std::size_t n) {
-    std::string word;
-    for (std::size_t i = 0; text && i < n && i < 10 && text[i] && text[i] != ' ' && text[i] != '\r' && text[i] != '\n'; ++i)
-        word += text[i] >= 'A' && text[i] <= 'Z' ? static_cast<char>(text[i] + 32) : text[i];
-    for (const char* retired : {".ahkui1", ".bos1", ".cbk1", ".cos1", ".dbf1", ".eps1", ".evm1", ".ins1", ".qst1"})
-        if (word == retired) return true;
-    return false;
-}
-
 // A command or reply line of `f` as a payload, and back. False: not representable or malformed.
 inline bool EncodeCommand(const LineFeature& f, const std::string& command, Bytes& payload) {
     return IsCommandOf(f, command) && detail::Encode(detail::FirstWord(f.command), command, MaxCommandBytes, payload);
