@@ -22,6 +22,7 @@
 #include "EventGate/GateWall.h"
 #include "Chats/GlobalChat.h"
 #include "Auth/AutotradeLogin.h"
+#include "Auth/TcpLogin.h"
 #include "KioskSearch.h"
 #include "PriceInput.h"
 #include "ClientGuard/ClientGuard.h"
@@ -407,6 +408,8 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=EventGate::Attach();
     if(result==NO_ERROR) result=GlobalChat::Attach();
     if(result==NO_ERROR) result=AutotradeLogin::Attach();
+    TcpLogin::SetLogger(Log);
+    if(result==NO_ERROR) result=TcpLogin::Attach();
     if(result==NO_ERROR) result=KioskSearch::Attach();
     if(result==NO_ERROR) result=PriceInput::Attach();
     ClientGuard::SetLogger(Log);

@@ -30,6 +30,8 @@
 <ClCompile Include="src\Bridge.cpp" />
 <ClCompile Include="src\Chats\GlobalChat.cpp" />
 <ClCompile Include="src\Auth\AutotradeLogin.cpp" />
+<ClCompile Include="src\Auth\TcpLogin.cpp" />
+<ClCompile Include="src\Auth\TcpLoginClient.cpp" />
 <ClCompile Include="src\KioskSearch.cpp" />
 <ClCompile Include="src\PriceInput.cpp" />
 <ClCompile Include="src\ClientGuard\Engine.cpp" />
@@ -64,7 +66,7 @@
 <ClCompile Include="src\Runtime.cpp" /></ItemGroup>
 <ItemGroup><ClInclude Include="src\AhkWindow.h" /><ClInclude Include="shared\AhkProtocol.h" /><ClInclude Include="src\Bridge.h" /><ClInclude Include="src\Dx9Frame.h" /><ClInclude Include="src\Splash.h" /><ClInclude Include="src\CustomEvents\EventNotice.h" /><ClInclude Include="src\CustomEvents\MonsterName.h" /><ClInclude Include="shared\EventNoticeProtocol.h" /></ItemGroup>
 <ItemGroup><ResourceCompile Include="src\Splash.rc" /></ItemGroup>
-<ItemGroup><ClInclude Include="src\Auth\AutotradeLogin.h" /></ItemGroup>
+<ItemGroup><ClInclude Include="src\Auth\AutotradeLogin.h" /><ClInclude Include="src\Auth\TcpLogin.h" /><ClInclude Include="src\Auth\LoginServerKey.h" /><ClInclude Include="src\Auth\TcpLoginClient.h" /></ItemGroup>
 <ItemGroup><ClInclude Include="src\KioskSearch.h" /><ClInclude Include="shared\KioskSearchProtocol.h" /></ItemGroup>
 <ItemGroup><ClInclude Include="src\PriceInput.h" /></ItemGroup>
 <ItemGroup><ClInclude Include="src\ClientGuard\Engine.h" /><ClInclude Include="src\ClientGuard\ClientGuard.h" /><ClInclude Include="src\ClientGuard\PinnedKeys.h" /><ClInclude Include="src\ClientGuard\DeviceId.h" /><ClInclude Include="shared\DeviceIdProtocol.h" /><ClInclude Include="shared\NovaChannel.h" /></ItemGroup>

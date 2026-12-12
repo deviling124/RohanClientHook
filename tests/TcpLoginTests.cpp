@@ -1,0 +1,122 @@
+// TcpLogin without the client.
+//   TcpLoginTests.exe                                     parsing checks only
+//   TcpLoginTests.exe <port> <server key> <id> <password> also talks to a running rohan-login on
+//                                                         127.0.0.1 with that account
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "../src/Auth/TcpLoginClient.h"
+
+namespace {
+int failures = 0;
+#define CHECK(condition) \
+    do { if (!(condition)) { std::printf("%s:%d: failed: %s\n", __FILE__, __LINE__, #condition); ++failures; } } while (false)
+
+void Parsing() {
+    TcpLogin::Query q;
+    // The URL and body formats of the client, with its doubled slash.
+    CHECK(TcpLogin::ParseRequest("http://10.0.0.5:22600//RohanAuth/Login5.asp?nation=NV",
+                                 "id=alice&passwd=a%26b+c&ver=1,0,4,905&test=0&code=0&pcode=0&extra", q));
+    CHECK(TcpLogin::IsAuthUrl("http://10.0.0.5:22600//RohanAuth/Login5.asp?nation=NV"));
+    CHECK(q.page && q.page->opcode == LoginTcp::OpcodeLogin);
+    CHECK((q.values == std::vector<std::string>{"alice", "a&b c", "NV", "1,0,4,905", "0", "0", "0"}));
+
+    CHECK(TcpLogin::ParseRequest("https://host/RohanAuth/ServerList5.asp?id=alice&nation=NV&test=0&ver=1", nullptr, q));
+    CHECK(q.page->opcode == LoginTcp::OpcodeServerList);
+    CHECK((q.values == std::vector<std::string>{"alice", "NV", "0", "1"}));
+
+    CHECK(TcpLogin::ParseRequest("http://h/RohanAuth/loginremoveUS.asp?id=bob", "passwd=x", q));
+    CHECK(q.page->opcode == LoginTcp::OpcodeLoginRemove);
+    CHECK((q.values == std::vector<std::string>{"bob", "x"}));
+
+    // Auth pages the TCP server lacks fail; URLs that are not logins are left to the client.
+    CHECK(TcpLogin::IsAuthUrl("http://h/RohanAuth/auth.asp?gameToken=1"));
+    CHECK(!TcpLogin::IsAuthUrl("https://sale.rohan.co.kr/consignlist.asp"));
+    CHECK(!TcpLogin::IsAuthUrl("http://h/report?x=/rohanauth/"));
+    CHECK(!TcpLogin::ParseRequest("http://h/RohanAuth/auth.asp?gameToken=1", "", q));
+    CHECK(!TcpLogin::ParseRequest("https://sale.rohan.co.kr/consignlist.asp", "", q));
+    CHECK(!TcpLogin::ParseRequest("nonsense", nullptr, q));
+    CHECK(!TcpLogin::ParseRequest(nullptr, nullptr, q));
+
+    NovaChannel::PublicKey key{};
+    CHECK(TcpLogin::ParseKey(std::string(128, 'a').c_str(), key) && key[0] == 0xaa);
+    CHECK(!TcpLogin::ParseKey(std::string(127, 'a').c_str(), key));
+    CHECK(!TcpLogin::ParseKey(std::string(128, 'g').c_str(), key));
+
+    const auto xml = [](const std::string& port, const std::string& extra) {
+        return "<?xml version=\"1.0\"?>\n<clientinfo>\n <!-- <connection><address>old</address></connection> -->\n"
+               " <connection>\n  <display>Test</display>\n  <address> 10.1.2.3 </address>\n  <port>" + port +
+               "</port>\n" + extra + " </connection>\n</clientinfo>\n";
+    };
+    TcpLogin::Server server;
+    CHECK(TcpLogin::ParseClientInfo(xml("22610", ""), server));
+    CHECK(server.address == "10.1.2.3" && server.port == 22610);
+    // A key in the file is not read.
+    CHECK(TcpLogin::ParseClientInfo(xml("22610", "<key>" + std::string(128, 'b') + "</key>"), server));
+    CHECK(server.key == NovaChannel::PublicKey{});
+    CHECK(!TcpLogin::ParseClientInfo(xml("0", ""), server));
+    CHECK(!TcpLogin::ParseClientInfo(xml("70000", ""), server));
+    CHECK(!TcpLogin::ParseClientInfo("<clientinfo></clientinfo>", server));
+}
+
+// What the hook would put in the client's buffer.
+std::string Ask(const TcpLogin::Server& server, const std::string& url, const std::string& body) {
+    TcpLogin::Query q;
+    std::string reply;
+    const char* error = "not a TCP page";
+    if (TcpLogin::ParseRequest(url.c_str(), body.c_str(), q) && TcpLogin::Exchange(q, server, reply, error))
+        return reply;
+    return std::string("ERROR ") + error;
+}
+
+void Live(const TcpLogin::Server& server, const std::string& id, const std::string& password) {
+    // The host of the client's URL is a placeholder: only clientinfo.xml says where to connect.
+    const std::string base = "http://unused/RohanAuth/";
+    const std::string login = "id=" + id + "&passwd=" + password + "&ver=1,0,4,905&test=0&code=0&pcode=0";
+
+    std::string reply = Ask(server, base + "Login5.asp?nation=NV", login);
+    std::printf("login          -> %s\n", reply.c_str());
+    CHECK(reply.find('|') != std::string::npos);
+
+    reply = Ask(server, base + "Login5.asp?nation=NV",
+                "id=" + id + "&passwd=wrong&ver=1,0,4,905&test=0&code=0&pcode=0");
+    std::printf("wrong password -> %s\n", reply.c_str());
+    CHECK(reply == "-2");
+
+    reply = Ask(server, base + "ServerList5.asp?id=" + id + "&nation=NV&test=0&ver=1,0,4,905", "");
+    std::printf("server list    -> %s\n", reply.c_str());
+    CHECK(reply.find('|') != std::string::npos);
+
+    reply = Ask(server, base + "sendcode3.asp", "id=" + id + "&passwd=" + password);
+    std::printf("send code      -> %s\n", reply.c_str());
+    CHECK(reply == "-202");
+
+    reply = Ask(server, base + "loginremove2.asp?id=" + id, "passwd=" + password);
+    std::printf("login remove   -> %s\n", reply.c_str());
+    CHECK(reply.rfind("ERROR", 0) != 0);
+
+    TcpLogin::Server other = server;
+    other.key[0] ^= 1;
+    reply = Ask(other, base + "Login5.asp?nation=NV", login);
+    std::printf("wrong key      -> %s\n", reply.c_str());
+    CHECK(reply == "ERROR bad server signature");
+
+    other = server;
+    other.port = 1;
+    reply = Ask(other, base + "Login5.asp?nation=NV", login);
+    std::printf("no server      -> %s\n", reply.c_str());
+    CHECK(reply == "ERROR cannot connect to the login server");
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    Parsing();
+    if (argc == 5) {
+        TcpLogin::Server server{"127.0.0.1", static_cast<std::uint16_t>(std::atoi(argv[1])), {}};
+        CHECK(TcpLogin::ParseKey(argv[2], server.key));
+        Live(server, argv[3], argv[4]);
+    }
+    std::printf("%s, %d failed check(s)\n", failures ? "FAILED" : "ok", failures);
+    return failures ? 1 : 0;
+}
