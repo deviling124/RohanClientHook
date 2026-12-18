@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "../shared/DeviceIdProtocol.h"
 #include "../src/Auth/TcpLoginClient.h"
 
 namespace {
@@ -61,11 +62,14 @@ void Parsing() {
 }
 
 // What the hook would put in the client's buffer.
-std::string Ask(const TcpLogin::Server& server, const std::string& url, const std::string& body) {
+std::string Ask(const TcpLogin::Server& server, const std::string& url, const std::string& body,
+                const std::vector<std::uint8_t>& device = {}) {
     TcpLogin::Query q;
     std::string reply;
     const char* error = "not a TCP page";
-    if (TcpLogin::ParseRequest(url.c_str(), body.c_str(), q) && TcpLogin::Exchange(q, server, reply, error))
+    const bool parsed = TcpLogin::ParseRequest(url.c_str(), body.c_str(), q);
+    q.device = device;
+    if (parsed && TcpLogin::Exchange(q, server, reply, error))
         return reply;
     return std::string("ERROR ") + error;
 }
@@ -77,6 +81,18 @@ void Live(const TcpLogin::Server& server, const std::string& id, const std::stri
 
     std::string reply = Ask(server, base + "Login5.asp?nation=NV", login);
     std::printf("login          -> %s\n", reply.c_str());
+    CHECK(reply.find('|') != std::string::npos);
+
+    // With a Unique ID (sealed 0x3F05 before the request); the server logs and records it.
+    DeviceIdWire::Device device;
+    device.hash[0].fill(0x5A);
+    device.hash[3].fill(0xA5);
+    reply = Ask(server, base + "Login5.asp?nation=NV", login, DeviceIdWire::Build(device));
+    std::printf("login with id  -> %s\n", reply.c_str());
+    CHECK(reply.find('|') != std::string::npos);
+    // The server takes the id only before a login; elsewhere the client does not send it.
+    reply = Ask(server, base + "ServerList5.asp?id=" + id + "&nation=NV&test=0&ver=1,0,4,905", "",
+                DeviceIdWire::Build(device));
     CHECK(reply.find('|') != std::string::npos);
 
     reply = Ask(server, base + "Login5.asp?nation=NV",

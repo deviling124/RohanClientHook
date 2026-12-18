@@ -4,6 +4,7 @@
 #include "TcpLogin.h"
 #include "LoginServerKey.h"
 #include "TcpLoginClient.h"
+#include "../ClientGuard/DeviceId.h"
 #include "detours.h"
 
 #include <cstdio>
@@ -36,7 +37,11 @@ int __cdecl Request(const char* url, char* reply, int replySize, const char* bod
         Query query;
         std::string answer;
         const char* error = problem;
-        if (!ParseRequest(url, body, query)) {
+        const bool parsed = ParseRequest(url, body, query);
+        // The Unique ID goes with a login only (projectAlphaROHAN docs/UNIQUE_ID_PLAN.md).
+        if (parsed && query.page->opcode == LoginTcp::OpcodeLogin)
+            query.device = DeviceIdWire::Build(ClientGuard::LocalDevice());
+        if (!parsed) {
             error = "the login server has no such page";
         } else if (configured && Exchange(query, server, answer, error)) {
             if (answer.size() < static_cast<std::size_t>(replySize)) {

@@ -40,15 +40,13 @@ struct Link {
     std::unique_ptr<ClientGuard::Engine> client;
     std::unique_ptr<ServerGuard::Engine> server;
     ClientGuard::Mode clientMode;
-    int deviceAsked = 0;
 
-    explicit Link(ClientGuard::Mode cm, ServerGuard::Mode sm, bool requestDevice = false, Bytes deviceBody = {}) : clientMode(cm) {
+    explicit Link(ClientGuard::Mode cm, ServerGuard::Mode sm, bool requestDevice = false) : clientMode(cm) {
         Check(Crypto::EcdsaGenerate(priv, pub), "identity");
         ClientGuard::Config cc;
         cc.mode = cm;
         cc.pinned = {pub};
         cc.attestation = [] { return Text("client-attestation"); };
-        cc.deviceId = [this, deviceBody] { ++deviceAsked; return deviceBody; };
         client = std::make_unique<ClientGuard::Engine>(cc,
             [this](void* conn, std::uint16_t op, const std::uint8_t* b, std::size_t n) { ClientPush(conn, op, Bytes(b, b + n)); return true; },
             [](const char* t) { std::printf("  client: %s\n", t); });
@@ -236,62 +234,21 @@ DeviceIdWire::Device SampleDevice() {
     return d;
 }
 
-void UniqueIdTravelsSealed() {
-    const Bytes body = DeviceIdWire::Build(SampleDevice());
-    Link link(ClientGuard::Mode::Audit, ServerGuard::Mode::Audit, true, body);
+// The Unique ID goes with the TCP login now (src/Auth). A MapTH hook server that still asks for it on the
+// game connection gets no frame, and the channel works as before.
+void NoUniqueIdOnTheGameConnection() {
+    Link link(ClientGuard::Mode::Audit, ServerGuard::Mode::Audit, true);
     link.Connect();
-    link.ClientReceiveAll();   // offer -> hello
+    link.ClientReceiveAll();   // offer (asking for the id) -> hello
     link.ServerReceiveAll();   // hello -> server hello
-    link.ClientReceiveAll();   // server hello -> ready, then the unique id
-    Check(link.toServer.size() == 2 && link.toServer[0].opcode == OpcodeChannelReady &&
-          link.toServer[1].opcode == DeviceIdWire::Opcode, "the id frame follows the ready frame");
-    Check(link.toServer[1].body.size() == body.size() + TagBytes &&
-          !std::equal(body.begin(), body.end(), link.toServer[1].body.begin()), "and is sealed on the wire");
-    DeviceIdWire::Device got;
-    Check(!link.server->PendingDevice(Conn, got), "nothing pending before the server opens it");
-    Check(link.ServerReceiveAll() && link.serverGame.empty(), "the server's game never sees it");
-    Check(link.server->PendingDevice(Conn, got) && got.hash == SampleDevice().hash, "the server reads the same values");
-    link.server->DeviceTaken(Conn);
-    Check(!link.server->PendingDevice(Conn, got), "taken once");
-    link.ClientPush(Conn, DeviceIdWire::Opcode, body);
-    Check(link.ServerReceiveAll() && link.serverGame.empty() && !link.server->PendingDevice(Conn, got),
-          "a second id on the same connection is ignored");
-    link.ClientPush(Conn, 0x3001, Text("still fine"));
-    Check(link.ServerReceiveAll() && link.serverGame.back().body == Text("still fine"), "and traffic continues");
-    link.Connect();
+    link.ClientReceiveAll();   // server hello -> ready only
+    Check(link.toServer.size() == 1 && link.toServer[0].opcode == OpcodeChannelReady, "only the ready frame follows");
     link.Pump();
-    Check(link.server->PendingDevice(Conn, got), "a new connection reports again");
-}
-
-void UniqueIdOnlyWhenAsked() {
-    {   // a server that does not ask (also every older server): the client sends nothing
-        Link link(ClientGuard::Mode::Audit, ServerGuard::Mode::Audit, false, DeviceIdWire::Build(SampleDevice()));
-        link.Connect();
-        link.Pump();
-        Check(link.server->Active(Conn) && link.deviceAsked == 0 && link.serverGame.empty(), "no request, no id frame");
-    }
-    {   // the client could read nothing
-        Link link(ClientGuard::Mode::Audit, ServerGuard::Mode::Audit, true, {});
-        link.Connect();
-        link.Pump();
-        DeviceIdWire::Device got;
-        Check(link.server->Active(Conn) && !link.server->PendingDevice(Conn, got) && link.serverGame.empty(), "an empty id sends no frame");
-    }
-    {   // a malformed id is dropped and the connection lives
-        Link link(ClientGuard::Mode::Audit, ServerGuard::Mode::Audit, true, Text("junk"));
-        link.Connect();
-        link.Pump();
-        DeviceIdWire::Device got;
-        link.ClientPush(Conn, 0x3001, Text("after junk"));
-        Check(link.ServerReceiveAll() && link.serverGame.size() == 1 && !link.server->PendingDevice(Conn, got), "junk is ignored");
-    }
-    {   // an unsealed id frame never reaches the server's game and is not believed
-        Link link(ClientGuard::Mode::Disabled, ServerGuard::Mode::Audit, true, {});
-        link.Connect();
-        link.toServer.push_back({DeviceIdWire::Opcode, DeviceIdWire::Build(SampleDevice())});
-        DeviceIdWire::Device got;
-        Check(link.ServerReceiveAll() && link.serverGame.empty() && !link.server->PendingDevice(Conn, got), "unsealed id dropped");
-    }
+    DeviceIdWire::Device got;
+    Check(link.server->Active(Conn) && !link.server->PendingDevice(Conn, got) && link.serverGame.empty(),
+          "the server has no id and its game saw nothing");
+    link.ClientPush(Conn, 0x3001, Text("still fine"));
+    Check(link.ServerReceiveAll() && link.serverGame.back().body == Text("still fine"), "and traffic flows");
 }
 
 void UniqueIdFormatAndFilters() {
@@ -351,8 +308,7 @@ int main() {
     TrafficBeforeReady();
     LongSessionCrossesRekeyBoundary();
     ReconnectOnTheSameSlot();
-    UniqueIdTravelsSealed();
-    UniqueIdOnlyWhenAsked();
+    NoUniqueIdOnTheGameConnection();
     UniqueIdFormatAndFilters();
     UniqueIdOnThisPc();
     std::printf("Channel interop tests passed (%d checks)\n", checks);

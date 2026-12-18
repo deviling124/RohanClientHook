@@ -28,6 +28,9 @@ bool IsAuthUrl(const char* url);
 struct Query {
     const LoginTcp::Page* page = nullptr;
     std::vector<std::string> values; // in the page's field order
+    // The Unique ID frame body (shared/DeviceIdProtocol.h, DeviceIdWire::Build). Sent sealed as 0x3F05
+    // before a login request only; empty = none. The caller fills it, so this file reads no hardware.
+    std::vector<std::uint8_t> device;
 };
 
 // False if the URL is not a page the TCP server serves. The host in the URL is not used.

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "TcpLoginClient.h"
+#include "../../shared/DeviceIdProtocol.h"
 
 #include <cstring>
 #include <map>
@@ -226,6 +227,15 @@ bool Exchange(const Query& query, const Server& server, std::string& reply, cons
         return false;
     }
     // Nothing secret has been sent before this point.
+    // The Unique ID goes first, sealed, and only with a login (projectAlphaROHAN docs/UNIQUE_ID_PLAN.md).
+    if (!query.device.empty() && query.page->opcode == LoginTcp::OpcodeLogin) {
+        if (channel.Seal(DeviceIdWire::Opcode, query.device.data(), query.device.size(), sealed) !=
+                NovaChannel::Status::Ok ||
+            !SendFrame(socket_.s, DeviceIdWire::Opcode, sealed)) {
+            error = "could not send the unique id";
+            return false;
+        }
+    }
     const bool sealedOk = LoginTcp::Encode(query.values, plain) &&
         channel.Seal(query.page->opcode, plain.data(), plain.size(), sealed) == NovaChannel::Status::Ok;
     NovaChannel::Crypto::Wipe(plain.data(), plain.size()); // held the password
