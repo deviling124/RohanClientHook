@@ -61,7 +61,12 @@ struct Link {
         Bytes replacement;
         switch (client->OnOutbound(conn, op, body.data(), body.size(), replacement)) {
         case ClientGuard::Engine::Outbound::Pass: toServer.push_back({op, body}); break;
-        case ClientGuard::Engine::Outbound::Replace: toServer.push_back({op, replacement}); break;
+        case ClientGuard::Engine::Outbound::Replace:
+            toServer.push_back({op, replacement});
+            if (op == OpcodeChannelReady)
+                for (auto& held : client->TakeHeld(conn)) toServer.push_back({held.opcode, std::move(held.body)});
+            break;
+        case ClientGuard::Engine::Outbound::Hold: break;
         case ClientGuard::Engine::Outbound::Refuse: break;
         }
     }
@@ -119,6 +124,16 @@ void FullSessionBetweenTheRealEngines() {
     Check(link.server->Active(Conn) && link.client->Active(Conn), "both engines reach the active state through the real wire formats");
     Check(link.clientGame.size() == 1 && link.clientGame[0].opcode == OpcodeStockKey, "the client's game saw only the stock key frame");
     Check(link.serverGame.empty(), "the server's game saw no handshake frames");
+    {   // the game answers the key frame before the server's hello
+        Link early(ClientGuard::Mode::Audit, ServerGuard::Mode::Audit);
+        early.Connect();
+        early.ClientReceiveAll();
+        early.ClientPush(Conn, 0xE001, Text("login session"));
+        Check(early.toServer.size() == 1, "the gate login waits for the channel");
+        early.Pump();
+        Check(early.serverGame.size() == 1 && early.serverGame[0].opcode == 0xE001 && early.serverGame[0].body == Text("login session"),
+              "and reaches the server's game sealed");
+    }
 
     for (int i = 0; i < 100; ++i) {
         const Bytes down = Text("server says " + std::to_string(i)), up = Text("client says " + std::to_string(i));
@@ -176,15 +191,16 @@ void ClientAndServerModeMatrix() {
 }
 
 void TrafficBeforeReady() {
-    // The client's game sends a frame after the hello but before the server hello arrives. It is
-    // plaintext, the server accepts it while waiting for the ready frame, and ordering holds.
+    // The client's game sends a frame after the hello but before the server hello arrives. The client
+    // holds it and sends it sealed after the ready frame.
     Link link(ClientGuard::Mode::Audit, ServerGuard::Mode::Audit);
     link.Connect();
     link.ClientReceiveAll();                      // client sees the offer and sends the hello
     link.ClientPush(Conn, 0x4001, Text("early")); // game frame in the window before the server hello
     Check(link.ServerReceiveAll(), "server handles the hello and the early frame");
-    Check(link.serverGame.size() == 1 && link.serverGame[0].body == Text("early"), "the early plaintext frame reached the server's game");
+    Check(link.serverGame.empty(), "the early frame waits for the channel");
     Check(link.ClientReceiveAll() && link.ServerReceiveAll(), "handshake completes");
+    Check(link.serverGame.size() == 1 && link.serverGame[0].body == Text("early"), "the early frame reached the server's game");
     Check(link.server->Active(Conn) && link.client->Active(Conn), "and both are active afterwards");
     link.ClientPush(Conn, 0x4002, Text("late"));
     Check(link.ServerReceiveAll() && link.serverGame.back().body == Text("late"), "later frames are sealed and still arrive");

@@ -109,8 +109,18 @@ int __fastcall PushSendHook(void* conn, void*, Frame* in) {
         case Engine::Outbound::Replace: {
             Frame sealed{in->opcode, static_cast<std::uint16_t>(replacement.size()),
                          replacement.empty() ? in->body : replacement.data()};
-            return originalPushSend(conn, &sealed);
+            const int result = originalPushSend(conn, &sealed);
+            if (in->opcode != NovaChannel::OpcodeChannelReady || !Queued(result)) return result;
+            // Still under SendLocked's critical section: what was held goes out before anything else can.
+            for (Engine::Frame& held : engine->TakeHeld(conn)) {
+                Frame next{held.opcode, static_cast<std::uint16_t>(held.body.size()), held.body.data()};
+                const int sent = originalPushSend(conn, &next);
+                if (!Queued(sent)) return sent; // the caller then fails the connection
+            }
+            return result;
         }
+        case Engine::Outbound::Hold:
+            return 3; // "queued", as PushSend says it
         case Engine::Outbound::Refuse:
             return 1;
         }

@@ -163,8 +163,6 @@ void FullHandshakeAndTraffic() {
     Reset(Mode::Audit, {server.pub});
     Connect(server, ConnA);
 
-    // A frame the game sends while the hello is outstanding is still plaintext.
-    // (Connect cleared the wire; resend the pre-ready case separately below.)
     fromServer.push_back(server.Seal(0x1A44, Text("sealed one")));
     fromServer.push_back(server.Seal(0x1A45, Bytes{}));
     fromServer.push_back(server.Seal(0x1A46, Bytes(8176, 0x42)));
@@ -198,13 +196,52 @@ void FullHandshakeAndTraffic() {
     Check(delivered.back().body == Text("later"), "inbound still works later in the session");
 }
 
-void PlaintextBeforeReady() {
+void HeldUntilReady() {
+    // The game answers the key frame at once with the gate login, before the server's hello.
     Server server;
     Reset(Mode::Audit, {server.pub});
     fromServer.push_back({OpcodeStockKey, StockKeyFrame(true)});
     Receive(ConnA);
-    Check(GameSends(ConnA, 0x4001, Text("early")) == 3 && toServer.back().body == Text("early"),
-          "a frame sent while the hello is outstanding stays plaintext");
+    Check(GameSends(ConnA, 0xE001, Text("login session")) == 3, "a frame sent before the channel is up is reported as queued");
+    Check(GameSends(ConnA, 0x4001, Bytes{}) == 3 && GameSends(ConnA, 0x4002, Bytes(MaxPlainClientToServer, 9)) == 3, "so are an empty and a maximum one");
+    Check(GameSends(ConnA, 0x4003, Bytes(MaxPlainClientToServer + 1, 9)) == 1, "one that could never be sealed is refused");
+    Check(toServer.size() == 1 && toServer[0].opcode == OpcodeClientHello, "only the hello is on the wire");
+    fromServer.push_back(server.Accept(toServer[0]));
+    toServer.clear();
+    Receive(ConnA);
+    GameSends(ConnA, 0x4004, Text("after"));
+    const std::uint16_t order[] = {OpcodeChannelReady, 0xE001, 0x4001, 0x4002, 0x4004};
+    const Bytes bodies[] = {{}, Text("login session"), {}, Bytes(MaxPlainClientToServer, 9), Text("after")};
+    Check(toServer.size() == 5, "the held frames follow the ready frame, once");
+    for (std::size_t i = 0; i < 5; ++i) {
+        Bytes plain;
+        Check(toServer[i].opcode == order[i] && server.session.Open(order[i], toServer[i].body.data(), toServer[i].body.size(), plain) == Status::Ok &&
+              plain == bodies[i], "the server opens them in the order the game sent them");
+    }
+
+    // Held frames never leave in clear and do not reach a later connection on the same slot.
+    Server other, rogue;
+    Reset(Mode::Audit, {other.pub});
+    fromServer.push_back({OpcodeStockKey, StockKeyFrame(true)});
+    Receive(ConnA);
+    GameSends(ConnA, 0xE001, Text("login session"));
+    fromServer.push_back(rogue.Accept(toServer[0]));
+    Receive(ConnA);
+    Check(lastRecvResult == -3 && toServer.size() == 1, "a server with the wrong key does not get the login session");
+    toServer.clear();
+    Connect(other, ConnA);
+    Receive(ConnA);
+    Check(toServer.size() == 1 && toServer[0].opcode == OpcodeChannelReady, "a reconnect drops what the old connection held");
+
+    // A server that never answers the hello cannot make the client keep frames without end.
+    Reset(Mode::Audit, {other.pub});
+    fromServer.push_back({OpcodeStockKey, StockKeyFrame(true)});
+    Receive(ConnA);
+    for (int i = 0; i < 64; ++i) Check(GameSends(ConnA, 0x4001, Text("x")) == 3, "held");
+    Check(GameSends(ConnA, 0x4001, Text("x")) == 1 && toServer.size() == 1, "the 65th frame ends the connection's sends");
+    fromServer.push_back({0x1234, Text("clear")});
+    Receive(ConnA);
+    Check(lastRecvResult == -3, "and its receive loop");
 }
 
 void AttacksAreContained() {
@@ -292,6 +329,38 @@ void ReconnectAndIndependence() {
     Check(delivered.back().body == Text("on b server"), "a reconnect on the same slot starts a fresh channel");
 }
 
+// The game opens a connection with an empty 0x2001. Whatever an earlier connection at the same address left behind,
+// it must go out unchanged, or the server never answers.
+void KeyRequestStartsAfresh() {
+    Server server;
+    const auto request = [](const char* what) {
+        toServer.clear();
+        Check(GameSends(ConnA, OpcodeStockKey, {}) == 3 && toServer.size() == 1 && toServer[0].body.empty(), what);
+        toServer.clear();
+    };
+    Reset(Mode::Audit, {server.pub});
+    request("the first connection");
+    Connect(server, ConnA);
+    Receive(ConnA);
+    request("after an encrypted one");
+    Server next, rogue;
+    Reset(Mode::Audit, {next.pub});
+    fromServer.push_back({OpcodeStockKey, StockKeyFrame(true)});
+    Receive(ConnA);
+    GameSends(ConnA, 0xE001, Text("old session"));
+    request("after one that ended before the server hello");
+    fromServer.push_back({OpcodeStockKey, StockKeyFrame(true)});
+    Receive(ConnA);
+    fromServer.push_back(rogue.Accept(toServer[0]));
+    Receive(ConnA);
+    Check(lastRecvResult == -3, "a failed connection");
+    request("after a failed one");
+    Connect(next, ConnA);
+    Receive(ConnA);
+    Check(toServer.size() == 1 && toServer[0].opcode == OpcodeChannelReady && toServer[0].body.size() == TagBytes,
+          "and the new connection gets its channel, without the old one's frames");
+}
+
 void HelloSendFailureFallsBack() {
     Server server;
     Reset(Mode::Audit, {server.pub});
@@ -303,13 +372,22 @@ void HelloSendFailureFallsBack() {
     GameSends(ConnA, 9, Text("plain"));
     Check(toServer.back().body == Text("plain"), "the client keeps sending plaintext");
 
+    Reset(Mode::Enforce, {server.pub});
+    failSendLocked = true;
+    fromServer.push_back({OpcodeStockKey, StockKeyFrame(true)});
+    Receive(ConnA);
+    failSendLocked = false;
+    Check(lastRecvResult == -3 && GameSends(ConnA, 9, Text("plain")) == 1 && toServer.empty(), "enforce never falls back to plaintext");
+
     // But failing to send the ready frame after a good server hello is fatal.
     Reset(Mode::Audit, {server.pub});
     fromServer.push_back({OpcodeStockKey, StockKeyFrame(true)});
     Receive(ConnA);
+    GameSends(ConnA, 0xE001, Text("login session"));
     fromServer.push_back(server.Accept(toServer[0]));
     failSendLocked = true;
     Receive(ConnA);
+    Check(toServer.size() == 1, "nothing held goes out without it");
     Check(lastRecvResult == -3, "a lost ready frame is fatal because the server will already be sealing");
 }
 
@@ -375,7 +453,8 @@ int main() {
     DisabledPassesEverything();
     StockServerIsLeftAlone();
     FullHandshakeAndTraffic();
-    PlaintextBeforeReady();
+    HeldUntilReady();
+    KeyRequestStartsAfresh();
     AttacksAreContained();
     ConsumeKeepsReading();
     ReconnectAndIndependence();

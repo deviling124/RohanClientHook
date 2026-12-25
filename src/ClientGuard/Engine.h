@@ -47,9 +47,15 @@ public:
         Pass,    // send the frame unchanged
         Replace, // send `replacement` as the body (length grows by the tag)
         Refuse,  // do not send
+        Hold,    // kept by the engine until the channel is up: report it to the game as queued
     };
     Outbound OnOutbound(void* conn, std::uint16_t opcode, const std::uint8_t* body, std::size_t n,
                         NovaChannel::Bytes& replacement);
+
+    struct Frame { std::uint16_t opcode; NovaChannel::Bytes body; };
+    // The held frames, sealed, in the order the game sent them. The caller puts them on the wire directly
+    // after the ready frame and under the same connection lock, so no other frame gets in between.
+    std::vector<Frame> TakeHeld(void* conn);
 
     void Forget(void* conn);
     Mode mode() const { return config_.mode; }
@@ -58,14 +64,17 @@ public:
 
 private:
     enum class Phase { Idle, HelloSent, Keyed, Active, Failed };
+    // The game only answers the key frame before the channel is up (the gate login 0xE001); more is a fault.
+    static constexpr std::size_t MaxHeld = 64;
     struct Conn {
         explicit Conn(const std::vector<NovaChannel::PublicKey>& pinned)
             : session(NovaChannel::Session::MakeClient(pinned)) {}
         NovaChannel::Session session;
         Phase phase = Phase::Idle;
         unsigned opened = 0;       // sealed inbound frames accepted, for the rejection log line
+        std::vector<Frame> held;   // sent by the game before the ready frame, not yet sealed
     };
-    // Critical: the connection fails without it. Hello: the channel is abandoned.
+    // Critical: the connection fails without it. Hello: the channel is abandoned, unless enforced.
     enum class Need { Critical, Hello };
     struct Pending { std::uint16_t opcode; NovaChannel::Bytes body; Need need; };
 

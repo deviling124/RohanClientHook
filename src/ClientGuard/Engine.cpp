@@ -132,6 +132,10 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
             result = Inbound::Fail;
             Say("channel: could not send the channel-ready frame");
             break; // nothing queued behind it may go out
+        } else if (config_.mode == Mode::Enforce || !it->second->held.empty()) {
+            it->second->phase = Phase::Failed; // plain is not allowed, or the game would miss what was held
+            result = Inbound::Fail;
+            Say("channel: could not send the client hello");
         } else {
             it->second->phase = Phase::Idle;   // the server never saw a hello; it keeps playing plain
             Say("channel: could not send the client hello; continuing without the channel");
@@ -140,21 +144,59 @@ Engine::Inbound Engine::OnInbound(void* conn, std::uint16_t opcode, const std::u
     return result;
 }
 
+std::vector<Engine::Frame> Engine::TakeHeld(void* conn) {
+    std::lock_guard<std::mutex> guard(lock_);
+    const auto it = conns_.find(conn);
+    if (it == conns_.end() || it->second->phase != Phase::Active) return {};
+    Conn& c = *it->second;
+    std::vector<Frame> held;
+    held.swap(c.held);
+    for (Frame& frame : held) {
+        Bytes sealed;
+        if (c.session.Seal(frame.opcode, frame.body.data(), frame.body.size(), sealed) != Status::Ok) {
+            c.phase = Phase::Failed;
+            Say("channel: could not seal a held frame");
+            return {};
+        }
+        frame.body = std::move(sealed);
+    }
+    return held;
+}
+
 Engine::Outbound Engine::OnOutbound(void* conn, std::uint16_t opcode, const std::uint8_t* body, std::size_t n,
                                     Bytes& replacement) {
     if (config_.mode == Mode::Disabled) return Outbound::Pass;
     std::lock_guard<std::mutex> guard(lock_);
+    if (opcode == OpcodeStockKey && n == 0) {
+        // The game's first frame on a new connection (0x51cc8a, right after the connect; 0x4085c4 asks again).
+        // Every connect allocates its object, so this address may still carry an earlier connection's state.
+        conns_.erase(conn);
+        return Outbound::Pass;
+    }
     const auto it = conns_.find(conn);
     if (it == conns_.end()) return Outbound::Pass;
     Conn& c = *it->second;
     switch (c.phase) {
     case Phase::Idle:
-    case Phase::HelloSent:
         return Outbound::Pass;
+    case Phase::HelloSent:
     case Phase::Keyed:
-        // Frames pushed before the ready frame stay plaintext (the server accepts them);
-        // the ready frame itself is the first sealed one and starts sealing for everything after.
-        if (opcode != OpcodeChannelReady) return Outbound::Pass;
+        if (c.phase == Phase::HelloSent && opcode == OpcodeClientHello) return Outbound::Pass;
+        // The ready frame is the first sealed one. What the game sends before it waits (TakeHeld): the gate
+        // login 0xE001 carries the login session, and the game sends it without waiting for the server hello.
+        if (c.phase == Phase::HelloSent || opcode != OpcodeChannelReady) {
+            if (n > MaxPlainClientToServer) {
+                Say("channel: outbound frame too large to seal; not sent");
+                return Outbound::Refuse;
+            }
+            if (c.held.size() >= MaxHeld) {
+                c.phase = Phase::Failed;
+                Say("channel: too many frames before the channel is up");
+                return Outbound::Refuse;
+            }
+            c.held.push_back({opcode, n ? Bytes(body, body + n) : Bytes{}});
+            return Outbound::Hold;
+        }
         if (c.session.Seal(opcode, nullptr, 0, replacement) != Status::Ok) {
             c.phase = Phase::Failed;
             return Outbound::Refuse;

@@ -90,13 +90,16 @@ send side was observed on the wire), the Gate connection, and anything under loa
   after seeing it. A stock server never gets one (an unknown opcode would drop the connection).
 - **Sequence:** client hello (plaintext) -> server hello (plaintext, last plaintext server frame;
   everything after is sealed) -> client sends a **sealed `ChannelReady`** and seals everything
-  after it. Frames the client pushed before the ready frame stay plaintext, so the server must
-  accept plaintext until it opens `ChannelReady`. Ordering is exact because the ready frame is
+  after it. Frames the game sends before the ready frame (the gate login `0xE001` with the login
+  session) are held and pushed, sealed, directly after it (2026-12-24; before that they went out in
+  plaintext, so a server should still accept some). An outbound empty `0x2001` opens a new connection
+  and clears whatever state its address still had. Ordering is exact because the ready frame is
   sealed inside `PushSend` under the same lock as every other send.
 - **Failure:** after the server hello, any rejected frame returns `-3` from `ReadFrame`, which
   makes the game drop the connection (the server is already sealing, so nothing could be read
   anyway). `audit` and `enforce` differ in one way: `enforce` also refuses a server that does not
   offer the channel (blocks a downgrade by stripping the offer).
+- **Against projectAlphaROHAN's `rohan-map`:** `tests\test-map-channel-live.cmd [host] [port]`.
 - **Not done / known gaps:**
   - **Wire re-keying: done** (protocol version 2; automatic per-direction ratchet every 65536 frames,
     see "3. Re-keying"). Still missing: a fresh ECDH re-seed (post-compromise security) and any
