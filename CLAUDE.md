@@ -6,7 +6,7 @@ Two repos edited together: `C:\Users\anden\OneDrive\Documents\RohanMapServ_Hook`
 Use them: `rohan-map` (where things are), `rohan-feature-workflow`, `rohan-deploy-and-test`, `rohan-reverse-engineering`, `rohan-bin-data`, `rohan-ui-assets`, `rohan-security-review`.
 
 ## Always
-- Work in place in these two folders. No git worktrees, copies or new project folders.
+- Work in place in these two folders. No git worktrees, copies or new project folders. Exception: the from-source Linux server lives in `E:\00_Adrian\ROHANPS\projectAlphaROHAN`.
 - `shared/*Protocol.h` and `FeaturePacket.h` are mirrored in both repos: edit both together.
 - New features are off by default in config. Server and client halves deploy together.
 - Confirm the target folder before installing into a game folder (played client is `E:\00_Adrian\ROHANPS\NovaROHAN`), and back up first.
