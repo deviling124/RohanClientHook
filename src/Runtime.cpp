@@ -22,6 +22,7 @@
 #include "EventGate/GateWall.h"
 #include "GuildColor/GuildColor.h"
 #include "Chats/GlobalChat.h"
+#include "Chats/MasterChat.h"
 #include "MallWindow/MallWait.h"
 #include "Auth/AutotradeLogin.h"
 #include "Auth/TcpLogin.h"
@@ -429,6 +430,7 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=MinimapButton::Attach();
     if(result==NO_ERROR) result=BigBag::Attach();
     if(result==NO_ERROR) result=HeroPanel::Attach();
+    if(result==NO_ERROR) result=MasterChat::Attach();
     if(result==NO_ERROR) result=MallWait::Attach();
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalCreate9),reinterpret_cast<PVOID>(Create9));
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalInputCreate),reinterpret_cast<PVOID>(CreateInput));
