@@ -6,7 +6,7 @@
 namespace ClientLimit {
 
 // SETTING: change this number, then rebuild novaclient.dll. 0 = no limit.
-constexpr unsigned MaxClients = 2;
+constexpr unsigned MaxClients = 0;
 
 // Each running client holds one named mutex ("slot"). Windows frees it when the process
 // closes or crashes. The handle is deliberately left open until then.
