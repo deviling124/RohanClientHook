@@ -20,6 +20,7 @@
 #include "CustomEvents/MonsterName.h"
 #include "EventManager/EventPopupWindow.h"
 #include "EventGate/GateWall.h"
+#include "GuildColor/GuildColor.h"
 #include "Chats/GlobalChat.h"
 #include "MallWindow/MallWait.h"
 #include "Auth/AutotradeLogin.h"
@@ -422,6 +423,7 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=CombatStatLines::Attach();
     if(result==NO_ERROR) result=TierPanel::Attach();
     if(result==NO_ERROR) result=TierGlow::Attach();
+    if(result==NO_ERROR) result=GuildColor::Attach();
     if(result==NO_ERROR) result=CostumePreview::Attach();
     if(result==NO_ERROR) result=CostumeGuard::Attach();
     if(result==NO_ERROR) result=MinimapButton::Attach();
