@@ -206,11 +206,13 @@ bool ParseRequest(const char* url, const char* body, Query& out) {
     return true;
 }
 
-bool Exchange(const Query& query, const Server& server, std::string& reply, const char*& error) {
+bool Exchange(const Query& query, const Server& server, std::string& reply, const char*& error, bool& offline) {
+    offline = false;
     Winsock winsock;
     Socket socket_;
     if (!winsock.ok || !query.page || !Connect(server.address, server.port, socket_)) {
         error = "cannot connect to the login server";
+        offline = true;
         return false;
     }
     auto channel = NovaChannel::Session::MakeClient({server.key});
@@ -219,6 +221,7 @@ bool Exchange(const Query& query, const Server& server, std::string& reply, cons
         !SendFrame(socket_.s, NovaChannel::OpcodeClientHello, hello) ||
         !ReadFrame(socket_.s, NovaChannel::OpcodeServerHello, body)) {
         error = "no channel reply from the login server";
+        offline = true;
         return false;
     }
     const auto accepted = channel.ClientAcceptServerHello(body.data(), body.size());
@@ -246,6 +249,7 @@ bool Exchange(const Query& query, const Server& server, std::string& reply, cons
     if (!ReadFrame(socket_.s, LoginTcp::OpcodeReply, body) ||
         channel.Open(LoginTcp::OpcodeReply, body.data(), body.size(), plain) != NovaChannel::Status::Ok) {
         error = "no answer from the login server";
+        offline = true;
         return false;
     }
     reply.assign(plain.begin(), plain.end());

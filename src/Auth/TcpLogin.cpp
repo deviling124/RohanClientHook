@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include "TcpLogin.h"
+#include "AutotradeLogin.h"
 #include "LoginServerKey.h"
 #include "TcpLoginClient.h"
 #include "../ClientGuard/DeviceId.h"
@@ -37,13 +38,14 @@ int __cdecl Request(const char* url, char* reply, int replySize, const char* bod
         Query query;
         std::string answer;
         const char* error = problem;
+        bool offline = false;
         const bool parsed = ParseRequest(url, body, query);
         // The Unique ID goes with a login only (projectAlphaROHAN docs/UNIQUE_ID_PLAN.md).
         if (parsed && query.page->opcode == LoginTcp::OpcodeLogin)
             query.device = DeviceIdWire::Build(ClientGuard::LocalDevice());
         if (!parsed) {
             error = "the login server has no such page";
-        } else if (configured && Exchange(query, server, answer, error)) {
+        } else if (configured && Exchange(query, server, answer, error, offline)) {
             if (answer.size() < static_cast<std::size_t>(replySize)) {
                 std::memcpy(reply, answer.c_str(), answer.size() + 1);
                 return 0;
@@ -54,6 +56,13 @@ int __cdecl Request(const char* url, char* reply, int replySize, const char* bod
         std::snprintf(line, sizeof line, "TCP login failed (%s): %s",
                       query.page ? query.page->path : "unsupported page", error);
         Log(line);
+        // Answered like a refusal, so the client's own popup tells it (AutotradeLogin.cpp). Not for the server list,
+        // which would read the number as a server's name.
+        if (offline && query.page->opcode != LoginTcp::OpcodeServerList) {
+            const int written = std::snprintf(reply, static_cast<std::size_t>(replySize), "%d", AutotradeLogin::Offline);
+            if (written > 0 && written < replySize) return 0;
+            reply[0] = '\0';
+        }
         return Failed;
     } catch (...) {
         Log("TCP login failed: out of memory");
