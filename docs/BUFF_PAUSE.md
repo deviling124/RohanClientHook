@@ -9,4 +9,5 @@ icon at the time left. Nothing to set in the client: without the server's messag
   and the tooltip `0x8F68C0` use the same record (+3 start, +0xC whole time), found by `0xADA2E0`. The hook on `0x8F4800`
   moves the start before the stock code runs, for the player's own manager (`[0xD3FFC0] + 0x1B4`) only.
 
-Test: `tests\test-buff-pause.cmd`. In-game check pending.
+Test: `tests\test-buff-pause.cmd`. Seen in game 2026-12-26 (Montt): the time stops inside the safe zone.
+The zone is the map's own (`.atr` bit 1), smaller than the town.
