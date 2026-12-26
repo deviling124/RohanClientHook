@@ -3,6 +3,7 @@
 #include "MonsterName.h"
 #include "../EventGate/GateWallStore.h"
 #include "../EventManager/EventInviteStore.h"
+#include "../BuffPause/BuffPauseStore.h"
 #include "detours.h"
 #include <cstring>
 
@@ -52,6 +53,10 @@ void Invite(const unsigned char* body, std::size_t bytes) {
     EventManagerWire::Message message;
     if (EventManagerWire::Decode(body, bytes, message)) EventManager::Invites().Apply(message, GetTickCount64());
 }
+void PauseBuff(const unsigned char* body, std::size_t bytes) {
+    BuffPauseWire::Message message;
+    if (BuffPauseWire::Decode(body, bytes, message)) BuffPause::Paused.Apply(message, GetTickCount64());
+}
 EventNoticeWire::Result ReadNotice(void* reader, char (&text)[EventNoticeWire::MaxText + 1]) {
     using namespace EventNoticeWire;
     __try {
@@ -78,6 +83,12 @@ EventNoticeWire::Result ReadNotice(void* reader, char (&text)[EventNoticeWire::M
         if (EventManagerWire::IsInvitePacket(data + cursor, size - cursor)) {
             // Event Manager join popup: consumed here, never shown as a notice.
             Invite(data + cursor, size - cursor);
+            *reinterpret_cast<unsigned*>(object + 0x10) = size;
+            return Result::Invalid;
+        }
+        if (BuffPauseWire::IsPausePacket(data + cursor, size - cursor)) {
+            // The time of an effect stands still: consumed here, never shown as a notice.
+            PauseBuff(data + cursor, size - cursor);
             *reinterpret_cast<unsigned*>(object + 0x10) = size;
             return Result::Invalid;
         }

@@ -24,6 +24,7 @@
 #include "Chats/GlobalChat.h"
 #include "Chats/MasterChat.h"
 #include "MallWindow/MallWait.h"
+#include "BuffPause/BuffPause.h"
 #include "Auth/AutotradeLogin.h"
 #include "Auth/TcpLogin.h"
 #include "KioskSearch.h"
@@ -432,6 +433,7 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=HeroPanel::Attach();
     if(result==NO_ERROR) result=MasterChat::Attach();
     if(result==NO_ERROR) result=MallWait::Attach();
+    if(result==NO_ERROR) result=BuffPause::Attach();
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalCreate9),reinterpret_cast<PVOID>(Create9));
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalInputCreate),reinterpret_cast<PVOID>(CreateInput));
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalAsync),reinterpret_cast<PVOID>(AsyncKey));
