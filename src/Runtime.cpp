@@ -24,6 +24,7 @@
 #include "Chats/GlobalChat.h"
 #include "Chats/MasterChat.h"
 #include "MallWindow/MallWait.h"
+#include "PopupPlacement/PopupPlacement.h"
 #include "BuffPause/BuffPause.h"
 #include "Auth/AutotradeLogin.h"
 #include "Auth/TcpLogin.h"
@@ -327,6 +328,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* self,const RECT* source,cons
         Log("Overlay frame failed; closed settings window.");
     }
     }
+    if(!primaryDevice || self==primaryDevice) PopupPlacement::SetDevice(self);
     const auto result=originalPresent(self,source,destination,overrideWindow,dirtyRegion);
     if(SUCCEEDED(result)) Splash::Stop();
     return result;
@@ -433,6 +435,7 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=HeroPanel::Attach();
     if(result==NO_ERROR) result=MasterChat::Attach();
     if(result==NO_ERROR) result=MallWait::Attach();
+    if(result==NO_ERROR) result=PopupPlacement::Attach();
     if(result==NO_ERROR) result=BuffPause::Attach();
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalCreate9),reinterpret_cast<PVOID>(Create9));
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalInputCreate),reinterpret_cast<PVOID>(CreateInput));
