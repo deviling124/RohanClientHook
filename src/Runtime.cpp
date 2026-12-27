@@ -25,6 +25,7 @@
 #include "Chats/MasterChat.h"
 #include "MallWindow/MallWait.h"
 #include "PopupPlacement/PopupPlacement.h"
+#include "WorldResolution/WorldResolution.h"
 #include "BuffPause/BuffPause.h"
 #include "Auth/AutotradeLogin.h"
 #include "Auth/TcpLogin.h"
@@ -329,6 +330,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* self,const RECT* source,cons
     }
     }
     if(!primaryDevice || self==primaryDevice) PopupPlacement::SetDevice(self);
+    if(!primaryDevice || self==primaryDevice) WorldResolution::SetDevice(self);
     const auto result=originalPresent(self,source,destination,overrideWindow,dirtyRegion);
     if(SUCCEEDED(result)) Splash::Stop();
     return result;
@@ -349,6 +351,7 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* self,UINT adapter,D3DDEVTYPE 
     char description[128]{};
     std::snprintf(description,sizeof description,"DX9 CreateDevice flags: requested=0x%08lX, overlay-compatible=0x%08lX",flags,effectiveFlags);
     Log(description);
+    WorldResolution::SetLogger(Log);
     const auto result=originalCreateDevice(self,adapter,type,hwnd,effectiveFlags,parameters,out);
     if(SUCCEEDED(result) && out && *out && !originalPresent) {
         auto table=*reinterpret_cast<void***>(*out);
@@ -436,6 +439,7 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=MasterChat::Attach();
     if(result==NO_ERROR) result=MallWait::Attach();
     if(result==NO_ERROR) result=PopupPlacement::Attach();
+    if(result==NO_ERROR) result=WorldResolution::Attach();
     if(result==NO_ERROR) result=BuffPause::Attach();
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalCreate9),reinterpret_cast<PVOID>(Create9));
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalInputCreate),reinterpret_cast<PVOID>(CreateInput));
