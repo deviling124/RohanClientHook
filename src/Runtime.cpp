@@ -26,6 +26,8 @@
 #include "MallWindow/MallWait.h"
 #include "PopupPlacement/PopupPlacement.h"
 #include "WorldResolution/WorldResolution.h"
+#include "LoadingScreen/LoadingScreen.h"
+#include "LoginScreens/LoginScreens.h"
 #include "BuffPause/BuffPause.h"
 #include "Auth/AutotradeLogin.h"
 #include "Auth/TcpLogin.h"
@@ -331,6 +333,8 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* self,const RECT* source,cons
     }
     if(!primaryDevice || self==primaryDevice) PopupPlacement::SetDevice(self);
     if(!primaryDevice || self==primaryDevice) WorldResolution::SetDevice(self);
+    if(!primaryDevice || self==primaryDevice) LoadingScreen::SetDevice(self);
+    if(!primaryDevice || self==primaryDevice) LoginScreens::SetDevice(self);
     const auto result=originalPresent(self,source,destination,overrideWindow,dirtyRegion);
     if(SUCCEEDED(result)) Splash::Stop();
     return result;
@@ -352,7 +356,11 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* self,UINT adapter,D3DDEVTYPE 
     std::snprintf(description,sizeof description,"DX9 CreateDevice flags: requested=0x%08lX, overlay-compatible=0x%08lX",flags,effectiveFlags);
     Log(description);
     WorldResolution::SetLogger(Log);
+    LoadingScreen::SetLogger(Log);
+    LoginScreens::SetLogger(Log);
     const auto result=originalCreateDevice(self,adapter,type,hwnd,effectiveFlags,parameters,out);
+    // The login window may be built before the first Present.
+    if(SUCCEEDED(result) && out && *out && !primaryDevice) LoginScreens::SetDevice(*out);
     if(SUCCEEDED(result) && out && *out && !originalPresent) {
         auto table=*reinterpret_cast<void***>(*out);
         originalReset=reinterpret_cast<ResetFn>(table[16]);originalPresent=reinterpret_cast<PresentFn>(table[17]);
@@ -440,6 +448,8 @@ extern "C" DWORD WINAPI NovaClient_Initialize(void* reserved) {
     if(result==NO_ERROR) result=MallWait::Attach();
     if(result==NO_ERROR) result=PopupPlacement::Attach();
     if(result==NO_ERROR) result=WorldResolution::Attach();
+    if(result==NO_ERROR) result=LoadingScreen::Attach();
+    if(result==NO_ERROR) result=LoginScreens::Attach();
     if(result==NO_ERROR) result=BuffPause::Attach();
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalCreate9),reinterpret_cast<PVOID>(Create9));
     if(result==NO_ERROR) result=DetourAttach(reinterpret_cast<PVOID*>(&originalInputCreate),reinterpret_cast<PVOID>(CreateInput));
