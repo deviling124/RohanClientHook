@@ -78,10 +78,12 @@ inline bool ParseFeatures(const Bytes& payload, std::vector<Supported>& out) {
     return true;
 }
 
-// Boss Check, version 1. Rows payload: u8 count, then count x { u8 index, u8 alive, u8 name length, name }.
-inline constexpr std::uint8_t BossVersion = 1;
+// Boss Check, version 2. Rows payload: u8 count, then count x { u8 index, u8 alive, u32 seconds until the respawn, u8 name length,
+// name }. The seconds are 0 for a living boss and for a dead one whose respawn the server does not know.
+// Version 1 had no seconds. The window no longer moves the player: BossMove and BossMoved are not sent any more.
+inline constexpr std::uint8_t BossVersion = 2;
 inline constexpr std::size_t MaxBossRows = 32, MaxBossName = 32;
-struct BossRow { std::uint8_t index; bool alive; std::string name; };
+struct BossRow { std::uint8_t index; bool alive; std::string name; std::uint32_t respawnSeconds = 0; };
 inline Bytes BuildBossRows(const std::vector<BossRow>& rows) {
     const std::size_t count = rows.size() < MaxBossRows ? rows.size() : MaxBossRows;
     Bytes out{static_cast<std::uint8_t>(count)};
@@ -89,6 +91,7 @@ inline Bytes BuildBossRows(const std::vector<BossRow>& rows) {
         const std::string name = rows[i].name.substr(0, MaxBossName);
         out.push_back(rows[i].index);
         out.push_back(rows[i].alive ? 1 : 0);
+        for (int b = 0; b < 4; ++b) out.push_back(static_cast<std::uint8_t>(rows[i].respawnSeconds >> (8 * b)));
         out.push_back(static_cast<std::uint8_t>(name.size()));
         out.insert(out.end(), name.begin(), name.end());
     }
@@ -99,11 +102,13 @@ inline bool ParseBossRows(const Bytes& p, std::vector<BossRow>& out) {
     if (p.empty() || p[0] > MaxBossRows) return false;
     std::size_t at = 1;
     for (unsigned i = 0; i < p[0]; ++i) {
-        if (p.size() - at < 3) return false;
-        const std::uint8_t index = p[at], alive = p[at + 1], length = p[at + 2];
-        at += 3;
+        if (p.size() - at < 7) return false;
+        const std::uint8_t index = p[at], alive = p[at + 1], length = p[at + 6];
+        std::uint32_t seconds = 0;
+        for (int b = 0; b < 4; ++b) seconds |= static_cast<std::uint32_t>(p[at + 2 + b]) << (8 * b);
+        at += 7;
         if (index >= MaxBossRows || alive > 1 || !length || length > MaxBossName || p.size() - at < length) return false;
-        out.push_back({index, alive == 1, std::string(p.begin() + at, p.begin() + at + length)});
+        out.push_back({index, alive == 1, std::string(p.begin() + at, p.begin() + at + length), seconds});
         at += length;
     }
     return at == p.size();

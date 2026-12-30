@@ -12,7 +12,8 @@
 //   .bos1 list <nonce>
 //   .bos1 move <nonce> <index>                 index = the row number from the list (0 based)
 // Server -> client (0x1F04 with sender "[BossCheck]"):
-//   BOS1 row <nonce> <index> <alive 0|1> <hex name>      one per configured boss, in list order
+//   BOS1 row <nonce> <index> <alive 0|1> <hex name> <seconds>   one per configured boss, in list order; seconds until a dead
+//                                                         boss is back, 0 for a living one and when it is not known
 //   BOS1 done <nonce> <count>                             ends a list answer
 //   BOS1 moved <nonce> <index> <code>                     answer to a move: 0 ok, 1 boss is dead, 2 disabled, 3 cooldown,
 //                                                         4 bad index, 5 other region/instance, 6 busy or not in the world
@@ -79,8 +80,9 @@ inline bool ParseRequest(std::string_view text, Request& output) {
     return true;
 }
 
-inline std::string BuildRow(std::uint32_t nonce, int index, bool alive, std::string_view name) {
-    return "BOS1 row " + std::to_string(nonce) + " " + std::to_string(index) + " " + (alive ? "1 " : "0 ") + Hex(name);
+inline std::string BuildRow(std::uint32_t nonce, int index, bool alive, std::string_view name, std::uint32_t respawnSeconds = 0) {
+    return "BOS1 row " + std::to_string(nonce) + " " + std::to_string(index) + " " + (alive ? "1 " : "0 ") + Hex(name) + " " +
+           std::to_string(respawnSeconds);
 }
 inline std::string BuildDone(std::uint32_t nonce, int count) { return "BOS1 done " + std::to_string(nonce) + " " + std::to_string(count); }
 inline std::string BuildMoved(std::uint32_t nonce, int index, int code) {
@@ -88,7 +90,7 @@ inline std::string BuildMoved(std::uint32_t nonce, int index, int code) {
 }
 inline std::string BuildError(std::uint32_t nonce, int code) { return "BOS1 err " + std::to_string(nonce) + " " + std::to_string(code); }
 
-struct Row { int index = 0; bool alive = false; std::string name; };
+struct Row { int index = 0; bool alive = false; std::string name; std::uint32_t respawnSeconds = 0; };
 // What the window shows. `done` is set by the end line; `moved` >= 0 once a move answer arrived.
 struct List {
     std::uint32_t nonce = 0;
@@ -104,11 +106,11 @@ inline bool Apply(List& list, std::string_view text) {
     if (w.size() < 3 || w[0] != "BOS1") return false;
     std::uint32_t nonce = 0;
     if (!Number(w[2], nonce) || nonce != list.nonce) return false;
-    if (w[1] == "row" && w.size() == 6) {
+    if (w[1] == "row" && w.size() == 7) {
         Row row;
         int alive = 0;
         if (!Number(w[3], row.index) || row.index < 0 || row.index >= static_cast<int>(MaxBosses) ||
-            !Number(w[4], alive) || (alive != 0 && alive != 1) || !Unhex(w[5], row.name)) return false;
+            !Number(w[4], alive) || (alive != 0 && alive != 1) || !Unhex(w[5], row.name) || !Number(w[6], row.respawnSeconds)) return false;
         row.alive = alive == 1;
         for (auto& existing : list.rows) if (existing.index == row.index) { existing = row; return true; }
         if (list.rows.size() >= MaxBosses) return false;

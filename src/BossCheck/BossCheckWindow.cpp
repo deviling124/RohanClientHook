@@ -26,12 +26,13 @@ using SetTextFn = void(__thiscall*)(void*, const char*);
 using DispatchFn = unsigned char(__thiscall*)(void*, int, int, int);
 
 // Dynamic text ids (DYN in tools/make_bosscheck_layout.py) and button keys (KEYS there).
-constexpr int PageText = 1001, NameBase = 1010;
-constexpr int KeyMoveFirst = 2, KeyFirst = 8, KeyPrev = 9, KeyNext = 10, KeyLast = 11;
+constexpr int PageText = 1001, NameBase = 1010, StatusBase = 1020;
+constexpr int KeyFirst = 2, KeyPrev = 3, KeyNext = 4, KeyLast = 5;
 
 struct TextRef { int id; void* control; };
 TextRef texts[64];
 int textCount = 0;
+unsigned long long filledAt = 0;
 void* window = nullptr;
 DispatchFn originalDispatch = nullptr;
 int layoutState = -1;   // -1 not checked, 0 missing, 1 installed
@@ -79,31 +80,26 @@ void SetText(int id, const std::string& value) {
 // Writes the current page into the six rows.
 void Fill() {
     auto& client = BossCheckClient::Shared();
+    const auto now = GetTickCount64();
+    filledAt = now;
     for (int slot = 0; slot < BossCheckClient::RowsPerPage; ++slot) {
         const auto* row = client.RowAt(slot);
         SetText(NameBase + slot, row ? row->name : std::string());
+        SetText(StatusBase + slot, client.StatusAt(slot, now));
         UiTrace::SetBossDot(slot, !row ? 0 : row->alive ? 1 : 2);
     }
     SetText(PageText, "Page " + std::to_string(client.page() + 1) + " / " + std::to_string(client.Pages()));
 }
 
-// The window's own button dispatcher: Move and the pager; everything else (drag, close) stays with the stock handler.
+// The window's own button dispatcher: the pager; everything else (drag, close) stays with the stock handler.
 unsigned char __fastcall DetourDispatch(void* self, void*, int key, int kind, int arg) {
-    if (self == window && kind == 0 && key >= KeyMoveFirst && key <= KeyLast) {
+    if (self == window && kind == 0 && key >= KeyFirst && key <= KeyLast) {
         auto& client = BossCheckClient::Shared();
-        if (key < KeyMoveFirst + BossCheckClient::RowsPerPage) {
-            const int slot = key - KeyMoveFirst;
-            if (client.RowAt(slot)) {
-                if (client.Move(client.RowIndexAt(slot), GetTickCount64())) Bridge::LearnSayHeader();
-                else EventNotice::ShowLocal((std::string("[Boss] ") + BossCheckClient::MoveText(client.rejected())).c_str());
-            }
-        } else {
-            if (key == KeyFirst) client.First();
-            else if (key == KeyPrev) client.Prev();
-            else if (key == KeyNext) client.Next();
-            else if (key == KeyLast) client.Last();
-            Fill();
-        }
+        if (key == KeyFirst) client.First();
+        else if (key == KeyPrev) client.Prev();
+        else if (key == KeyNext) client.Next();
+        else client.Last();
+        Fill();
         return 1;
     }
     return originalDispatch(self, key, kind, arg);
@@ -171,11 +167,7 @@ void Frame() {
         if (client.error()) Notice(BossCheckClient::ListErrorText(client.error()));
         else if (window && Alive()) Fill();
     }
-    if (client.TakeMoveUpdate()) {
-        const int code = client.error() ? client.error() : client.moved();
-        Notice(BossCheckClient::MoveText(code));
-        // The boss may have died since the list was read: ask again after a move that did not happen.
-        if (code != 0) client.Refresh(GetTickCount64() + BossCheckClient::MinGapMs);
-    }
+    // The respawn times count down. Not while an answer is awaited: the list is empty then and the rows would blink.
+    if (filledAt && GetTickCount64() - filledAt >= 1000 && window && !client.waiting() && Alive()) Fill();
 }
 }  // namespace BossCheckWindow

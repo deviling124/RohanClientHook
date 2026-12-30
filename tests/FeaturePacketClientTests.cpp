@@ -13,8 +13,8 @@ void Check(bool ok, const char* what) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); std::exit(1); }
 }
 bool Boss(void*, const Message& m, const FeaturePackets::Reply& reply) {
-    if (m.header.message == BossList) reply(Build({BossCheck, BossVersion, BossRows, m.header.request}, BuildBossRows({{0, true, "Bel zac"}})));
-    else reply(Build({BossCheck, BossVersion, BossMoved, m.header.request}, {m.payload[0], 0}));
+    if (m.header.message != BossList) return false;
+    reply(Build({BossCheck, BossVersion, BossRows, m.header.request}, BuildBossRows({{0, true, "Bel zac"}, {1, false, "Silva", 0x01020304}})));
     return true;
 }
 std::string handled;
@@ -65,10 +65,9 @@ int main() {
     Check(messages.size() == 1, "one reply");
     BossWire::List list; list.nonce = 5;
     for (const auto& line : FeaturePackets::BossLines(messages[0])) Check(BossWire::Apply(list, line), "line applies");
-    Check(list.done && list.rows.size() == 1 && list.rows[0].name == "Bel zac", "list shown");
-    Check(FeaturePackets::SendBoss(link, BossWire::BuildMove(6, 0)), "move");
-    serve();
-    Check(FeaturePackets::BossLines(link.Take().at(0)).size() == 1, "moved");
+    Check(list.done && list.rows.size() == 2 && list.rows[0].name == "Bel zac" && list.rows[0].respawnSeconds == 0, "list shown");
+    Check(!list.rows[1].alive && list.rows[1].name == "Silva" && list.rows[1].respawnSeconds == 0x01020304, "respawn time shown");
+    Check(!FeaturePackets::SendBoss(link, BossWire::BuildMove(6, 0)) && sent.empty(), "the move is never sent");
 
     // Line features: the same command and reply text, as packets.
     Check(link.SendLine(".ins1 view 1 Bob"), "a command goes as a packet");
