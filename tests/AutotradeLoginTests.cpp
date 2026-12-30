@@ -9,7 +9,7 @@
 namespace {
 int failures = 0, lastResult = 0;
 bool nested = false, shouldThrow = false;
-std::string title, firstLine, secondLine, nestedLine;
+std::string title, firstLine, secondLine, nestedLine, failedLine, maintenanceLine;
 
 void Check(bool condition, const char* message) {
     if (!condition) { ++failures; std::fprintf(stderr, "FAIL: %s\n", message); }
@@ -28,6 +28,8 @@ unsigned __fastcall FakeLoginResult(void* self, void*, int result) {
         nestedLine = AutotradeLogin::LookupString(self, nullptr, 0x3a);
         return 88;
     }
+    failedLine = AutotradeLogin::LookupString(self, nullptr, 0x4e25);
+    maintenanceLine = AutotradeLogin::LookupString(self, nullptr, 0x4e28);
     title = AutotradeLogin::LookupString(self, nullptr, 0x39);
     if (nested) {
         AutotradeLogin::LoginResult(self, nullptr, -2);
@@ -75,6 +77,15 @@ int main() {
     AutotradeLogin::LoginResult(owner, nullptr, -23);
     Check(lastResult == -23 && title == "native text" && firstLine == "native text",
         "ordinary already-logged-in confirmation keeps native wording");
+    Check(failedLine == "native text" && maintenanceLine == "native text", "other results keep the client's texts");
+    AutotradeLogin::LoginResult(owner, nullptr, AutotradeLogin::Offline);
+    Check(lastResult == AutotradeLogin::Offline && failedLine == "Login Server is Offline" &&
+        maintenanceLine == "native text" && title == "native text", "an unreachable server says offline");
+    AutotradeLogin::LoginResult(owner, nullptr, AutotradeLogin::Maintenance);
+    Check(lastResult == -1000 && maintenanceLine == "Server is ongoing Maintenance" &&
+        failedLine == "native text", "a closed server says maintenance");
+    Check(!std::strcmp(AutotradeLogin::LookupString(owner, nullptr, 0x4e25), "native text"),
+        "the offline text expires after dialog construction");
     nested = true;
     AutotradeLogin::LoginResult(owner, nullptr, AutotradeLogin::Result);
     Check(nestedLine == "native text" && firstLine == "Your character is currently in autotrade.",

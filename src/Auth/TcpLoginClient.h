@@ -37,8 +37,9 @@ struct Query {
 bool ParseRequest(const char* url, const char* body, Query& out);
 
 // Sends the query and reads the answer. False with a reason in `error` if anything fails, including
-// a server that does not hold the pinned key.
-bool Exchange(const Query& query, const Server& server, std::string& reply, const char*& error);
+// a server that does not hold the pinned key. `offline` is set if the server could not be reached or
+// did not answer (a port forward accepts the connection even when the server behind it is down).
+bool Exchange(const Query& query, const Server& server, std::string& reply, const char*& error, bool& offline);
 
 // 128 hex digits.
 bool ParseKey(const char* hex, NovaChannel::PublicKey& out);

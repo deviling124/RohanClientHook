@@ -10,27 +10,30 @@ constexpr unsigned LoginResultAddress = 0x00871a70;
 constexpr unsigned StringAddress = 0x00aaa0a0;
 auto originalLoginResult = reinterpret_cast<LoginResultFn>(LoginResultAddress);
 auto originalString = reinterpret_cast<StringFn>(StringAddress);
-thread_local bool buildingAutotradePrompt = false;
+thread_local int building = 0;  // the login result whose popup is being built
 
 struct PromptScope {
-    bool previous = buildingAutotradePrompt;
-    explicit PromptScope(bool autotrade) noexcept { buildingAutotradePrompt = autotrade; }
-    ~PromptScope() { buildingAutotradePrompt = previous; }
+    int previous = building;
+    explicit PromptScope(int result) noexcept { building = result; }
+    ~PromptScope() { building = previous; }
 };
 
 const char* __fastcall LookupString(void* self, void*, int id) {
-    if (buildingAutotradePrompt) {
+    if (building == Result) {
         switch (id) {
         case 0x39: return "Autotrade";
         case 0x3a: return "Your character is currently in autotrade.";
         case 0x3b: return "Close your offline Kiosk and log in?";
         }
     }
+    // An unknown number shows text 0x4E25 ("Login failed."), -1000 shows 0x4E28 (0x871A70).
+    if (building == Offline && id == 0x4e25) return "Login Server is Offline";
+    if (building == Maintenance && id == 0x4e28) return "Server is ongoing Maintenance";
     return originalString(self, id);
 }
 
 unsigned __fastcall LoginResult(void* self, void*, int result) {
-    PromptScope scope(result == Result);
+    PromptScope scope(result);
     // Native -23 constructs the existing Yes/No dialog and keeps its
     // authenticated loginremove callback. Its text is copied during this call.
     return originalLoginResult(self, result == Result ? -23 : result);

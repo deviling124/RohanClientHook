@@ -1,10 +1,13 @@
 // TcpLogin without the client.
-//   TcpLoginTests.exe                                     parsing checks only
+//   TcpLoginTests.exe                                     parsing and offline checks only
 //   TcpLoginTests.exe <port> <server key> <id> <password> also talks to a running rohan-login on
 //                                                         127.0.0.1 with that account
+#include <winsock2.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 #include "../shared/DeviceIdProtocol.h"
 #include "../src/Auth/TcpLoginClient.h"
@@ -67,11 +70,12 @@ std::string Ask(const TcpLogin::Server& server, const std::string& url, const st
     TcpLogin::Query q;
     std::string reply;
     const char* error = "not a TCP page";
+    bool offline = false;
     const bool parsed = TcpLogin::ParseRequest(url.c_str(), body.c_str(), q);
     q.device = device;
-    if (parsed && TcpLogin::Exchange(q, server, reply, error))
+    if (parsed && TcpLogin::Exchange(q, server, reply, error, offline))
         return reply;
-    return std::string("ERROR ") + error;
+    return std::string(offline ? "OFFLINE " : "ERROR ") + error;
 }
 
 void Live(const TcpLogin::Server& server, const std::string& id, const std::string& password) {
@@ -122,12 +126,35 @@ void Live(const TcpLogin::Server& server, const std::string& id, const std::stri
     other.port = 1;
     reply = Ask(other, base + "Login5.asp?nation=NV", login);
     std::printf("no server      -> %s\n", reply.c_str());
-    CHECK(reply == "ERROR cannot connect to the login server");
+    CHECK(reply == "OFFLINE cannot connect to the login server");
+}
+
+// Needs no server: nothing listens, then something accepts and closes, as a port forward does.
+void Offline() {
+    WSADATA data{};
+    CHECK(WSAStartup(MAKEWORD(2, 2), &data) == 0);
+    const SOCKET listener = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int size = sizeof address;
+    CHECK(bind(listener, reinterpret_cast<sockaddr*>(&address), size) == 0);
+    CHECK(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+    TcpLogin::Server server{"127.0.0.1", ntohs(address.sin_port), {}};
+    const char* url = "http://h/RohanAuth/sendcode3.asp";
+    CHECK(Ask(server, url, "id=a&passwd=b") == "OFFLINE cannot connect to the login server");
+    CHECK(listen(listener, 1) == 0);
+    std::thread closer([listener] { closesocket(accept(listener, nullptr, nullptr)); });
+    CHECK(Ask(server, url, "id=a&passwd=b") == "OFFLINE no channel reply from the login server");
+    closer.join();
+    closesocket(listener);
+    WSACleanup();
 }
 } // namespace
 
 int main(int argc, char** argv) {
     Parsing();
+    Offline();
     if (argc == 5) {
         TcpLogin::Server server{"127.0.0.1", static_cast<std::uint16_t>(std::atoi(argv[1])), {}};
         CHECK(TcpLogin::ParseKey(argv[2], server.key));

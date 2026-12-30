@@ -11,12 +11,10 @@ namespace FeaturePackets {
 inline bool SendBoss(Link& link, const std::string& command) {
     using namespace FeatureWire;
     BossWire::Request request;
-    if (!BossWire::ParseRequest(command, request)) return false;
+    if (!BossWire::ParseRequest(command, request) || request.move) return false;
     link.NoteRoute(BossCheck, link.Supports(BossCheck));
     if (!link.Supports(BossCheck)) return false;
-    Bytes payload;
-    if (request.move) payload.push_back(static_cast<std::uint8_t>(request.index));
-    return link.Send({BossCheck, BossVersion, request.move ? BossMove : BossList, request.nonce}, payload);
+    return link.Send({BossCheck, BossVersion, BossList, request.nonce}, {});
 }
 // The `BOS1` lines one reply stands for; empty for anything malformed.
 inline std::vector<std::string> BossLines(const FeatureWire::Message& m) {
@@ -27,10 +25,8 @@ inline std::vector<std::string> BossLines(const FeatureWire::Message& m) {
     if (m.header.message == BossRows) {
         std::vector<BossRow> rows;
         if (!ParseBossRows(m.payload, rows)) return lines;
-        for (const BossRow& row : rows) lines.push_back(BossWire::BuildRow(nonce, row.index, row.alive, row.name));
+        for (const BossRow& row : rows) lines.push_back(BossWire::BuildRow(nonce, row.index, row.alive, row.name, row.respawnSeconds));
         lines.push_back(BossWire::BuildDone(nonce, static_cast<int>(rows.size())));
-    } else if (m.header.message == BossMoved && m.payload.size() == 2) {
-        lines.push_back(BossWire::BuildMoved(nonce, m.payload[0], m.payload[1]));
     } else if (m.header.message == BossError && m.payload.size() == 1) {
         lines.push_back(BossWire::BuildError(nonce, m.payload[0]));
     }
